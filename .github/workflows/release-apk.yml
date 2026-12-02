@@ -46,4 +46,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk Eleslam.apk
-          gh release create "v1.${{ github.run_number }}" Eleslam.apk --title "Eleslam ${{ github.run_number }}" --latest
+          VER=$(grep -oP 'versionName\s+"\K[^"]+' app/build.gradle)
+          TAG="v${VER}-offline"
+          echo "Publishing $TAG (versionName $VER)"
+          gh release create "$TAG" Eleslam.apk \
+            --title "Eleslam $VER (offline)" \
+            --notes "نسخة كاملة تعمل دون إنترنت: كل المحتوى محلي داخل التطبيق، مواقيت الصلاة تُحسب على الجهاز، بوصلة القبلة مُصلحة، بدون شاشة بداية، وتحديثات مستقبلية من داخل التطبيق." \
+            --latest \
+          || gh release upload "$TAG" Eleslam.apk --clobber

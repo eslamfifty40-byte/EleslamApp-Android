@@ -38,11 +38,20 @@ public class AndroidBridge implements SensorEventListener {
     private final WebView webView;
     private final SensorManager sensorManager;
     private final Sensor rotationSensor;
+    private final Sensor accelSensor;
+    private final Sensor magSensor;
     private final float[] rotMatrix = new float[9];
+    private final float[] adjMatrix = new float[9];
     private final float[] orientation = new float[3];
+    private final float[] gravity = new float[3];
+    private final float[] geomagnetic = new float[3];
+    private boolean haveGravity = false;
+    private boolean haveMag = false;
     private boolean compassOn = false;
-    private float lastHeading = -1f;
+    private boolean compassWanted = false;
     private float filteredHeading = Float.NaN;
+    private float lastSentHeading = Float.NaN;
+    private long lastSentMs = 0L;
 
     private float declination = 0f;
 
@@ -51,36 +60,106 @@ public class AndroidBridge implements SensorEventListener {
         this.webView = webView;
         this.sensorManager = (SensorManager) activity.getSystemService(Context.SENSOR_SERVICE);
         this.rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+        this.accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        this.magSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
         createChannel();
     }
 
     // ---------- البوصلة (حساس الجهاز مباشرة، بدون أي إذن من المتصفح) ----------
+    // مصدر الاتجاه الوحيد في التطبيق كله: Rotation Vector، وعند غيابه دمج
+    // التسارع + المغناطيسية. النتيجة تُرسل إلى window.onNativeCompass فقط.
 
     @JavascriptInterface
-    public boolean hasCompass() { return rotationSensor != null; }
+    public boolean hasCompass() {
+        return rotationSensor != null || (accelSensor != null && magSensor != null);
+    }
 
     @JavascriptInterface
     public void startCompass() {
-        if (rotationSensor == null || compassOn) return;
-        sensorManager.registerListener(this, rotationSensor, SensorManager.SENSOR_DELAY_UI);
-        compassOn = true;
+        compassWanted = true;
+        registerCompass();
     }
 
-    public void stopCompass() {
+    private void registerCompass() {
+        if (compassOn || !compassWanted) return;
+        if (rotationSensor != null) {
+            sensorManager.registerListener(this, rotationSensor, SensorManager.SENSOR_DELAY_UI);
+            compassOn = true;
+        } else if (accelSensor != null && magSensor != null) {
+            sensorManager.registerListener(this, accelSensor, SensorManager.SENSOR_DELAY_UI);
+            sensorManager.registerListener(this, magSensor, SensorManager.SENSOR_DELAY_UI);
+            compassOn = true;
+        }
+    }
+
+    // إيقاف مؤقت عند إخفاء التطبيق (onPause) مع تذكّر أن البوصلة مطلوبة،
+    // حتى تعود للعمل تلقائيًا عند الرجوع (onResume) — خصوصًا بعد نوافذ الأذونات
+    // والموقع التي كانت توقف البوصلة نهائيًا في النسخ السابقة.
+    public void pauseCompass() {
         if (!compassOn) return;
         sensorManager.unregisterListener(this);
         compassOn = false;
     }
 
+    public void resumeCompass() {
+        registerCompass();
+    }
+
+    public void stopCompass() {
+        compassWanted = false;
+        pauseCompass();
+    }
+
     @Override
     public void onSensorChanged(SensorEvent event) {
-        SensorManager.getRotationMatrixFromVector(rotMatrix, event.values);
-        SensorManager.getOrientation(rotMatrix, orientation);
+        boolean ready = false;
+        if (rotationSensor != null && event.sensor == rotationSensor) {
+            SensorManager.getRotationMatrixFromVector(rotMatrix, event.values);
+            ready = true;
+        } else if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
+            System.arraycopy(event.values, 0, gravity, 0, 3);
+            haveGravity = true;
+        } else if (event.sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) {
+            System.arraycopy(event.values, 0, geomagnetic, 0, 3);
+            haveMag = true;
+        }
+        if (!ready && haveGravity && haveMag) {
+            ready = SensorManager.getRotationMatrix(rotMatrix, null, gravity, geomagnetic);
+        }
+        if (!ready) return;
+
+        // إعادة تعيين المحاور حسب دوران الشاشة الحالي حتى يبقى الشمال صحيحًا.
+        float[] use = rotMatrix;
+        try {
+            int rotation = activity.getWindowManager().getDefaultDisplay().getRotation();
+            if (rotation == android.view.Surface.ROTATION_90) {
+                SensorManager.remapCoordinateSystem(rotMatrix, SensorManager.AXIS_Z, SensorManager.AXIS_MINUS_X, adjMatrix);
+                use = adjMatrix;
+            } else if (rotation == android.view.Surface.ROTATION_180) {
+                SensorManager.remapCoordinateSystem(rotMatrix, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Z, adjMatrix);
+                use = adjMatrix;
+            } else if (rotation == android.view.Surface.ROTATION_270) {
+                SensorManager.remapCoordinateSystem(rotMatrix, SensorManager.AXIS_MINUS_Z, SensorManager.AXIS_X, adjMatrix);
+                use = adjMatrix;
+            }
+        } catch (Exception ignored) { }
+
+        SensorManager.getOrientation(use, orientation);
         float heading = (float) Math.toDegrees(orientation[0]);
         heading = (heading + declination + 360f) % 360f;
+
+        // تنعيم دائري (low-pass) حتى لا يهتز السهم
         if (Float.isNaN(filteredHeading)) filteredHeading = heading;
         float delta = ((heading - filteredHeading + 540f) % 360f) - 180f;
         filteredHeading = (filteredHeading + delta * 0.2f + 360f) % 360f;
+
+        // إرسال مُقنّن: بحد أقصى كل 50ms وعند تغيّر محسوس فقط
+        long now = System.currentTimeMillis();
+        float change = Float.isNaN(lastSentHeading) ? 999f
+                : Math.abs(((filteredHeading - lastSentHeading + 540f) % 360f) - 180f);
+        if (now - lastSentMs < 50L || change < 0.2f) return;
+        lastSentMs = now;
+        lastSentHeading = filteredHeading;
         final String js = "window.onNativeCompass && window.onNativeCompass(" + filteredHeading + ")";
         activity.runOnUiThread(() -> webView.evaluateJavascript(js, null));
     }
@@ -107,6 +186,11 @@ public class AndroidBridge implements SensorEventListener {
         for (String p : lm.getProviders(true)) {
             Location l = lm.getLastKnownLocation(p);
             if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+        }
+        if (best != null) {
+            // تحديث الانحراف المغناطيسي من آخر موقع معروف حتى يشير السهم للشمال الحقيقي مباشرة
+            declination = new android.hardware.GeomagneticField((float) best.getLatitude(),
+                    (float) best.getLongitude(), 0f, System.currentTimeMillis()).getDeclination();
         }
         return best == null ? "" : best.getLatitude() + "," + best.getLongitude();
     }

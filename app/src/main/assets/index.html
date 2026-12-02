@@ -6,10 +6,10 @@
 <meta name="app-audio-fix-version" content="036">
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><meta name="theme-color" content="#064e3b"><meta name="description" content="تطبيق الإسلام الشامل: القرآن الكريم، الأذكار، الأحاديث، مواقيت الصلاة والقبلة."><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png" type="image/png"><link rel="apple-touch-icon" href="icon-192.png">
 <title>الإسلام | قرآن وأذكار وعبادات</title>
-<script src="https://cdn.tailwindcss.com">
+<script src="vendor/tailwind.js">
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('fullMushafReader')?.classList.contains('hidden'))closeFullMushaf();});
 </script>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<link rel="stylesheet" href="vendor/fontawesome/all.min.css">
 <link rel="stylesheet" href="fonts/fonts.css">
 <script>
 tailwind.config={theme:{extend:{colors:{islamic:{50:'#f0fdf4',100:'#dcfce7',600:'#059669',700:'#047857',800:'#065f46',900:'#064e3b',gold:'#d97706',dark:'#0f172a'}},fontFamily:{cairo:['Cairo','sans-serif'],amiri:['Amiri','serif']}}}}
@@ -2219,34 +2219,64 @@ function useCurrentGPS(){
 }
 function useEgyptGovernorates(){localStorage.setItem('prayer-location-world',JSON.stringify({name:'القاهرة، مصر',lat:30.0444,lon:31.2357,mode:'fixed',savedAt:Date.now()}));if($('worldCityInput'))$('worldCityInput').value='';if($('worldCityResults'))$('worldCityResults').innerHTML='';if($('worldLocationStatus'))$('worldLocationStatus').textContent='تم حفظ القاهرة كمدينة ثابتة.';fetchPrayerTimes();}
 function initGovernorates(){const sel=$('governorateSelect');if(!sel||sel.dataset.ready)return;sel.innerHTML='';Object.entries(EGYPT_GOVERNORATES).forEach(([key,g])=>{const o=document.createElement('option');o.value=key;o.textContent=g.name;sel.append(o)});sel.value='cairo';sel.dataset.ready='1'}
+function islamComputePrayerTimes(lat, lon, date){
+  // حساب محلي كامل لمواقيت الصلاة على الجهاز — بدون أي اتصال بالإنترنت.
+  // الطريقة: الهيئة المصرية العامة للمساحة (الفجر 19.5°، العشاء 17.5°)، والعصر على المذهب الشافعي.
+  const D2R=Math.PI/180, R2D=180/Math.PI;
+  const fixAngle=a=>((a%360)+360)%360, fixHour=a=>((a%24)+24)%24;
+  function julian(y,m,d){if(m<=2){y-=1;m+=12}const A=Math.floor(y/100),B=2-A+Math.floor(A/4);return Math.floor(365.25*(y+4716))+Math.floor(30.6001*(m+1))+d+B-1524.5}
+  const jd=julian(date.getFullYear(),date.getMonth()+1,date.getDate())-lon/(15*24);
+  function sunPosition(j){
+    const D=j-2451545.0;
+    const g=fixAngle(357.529+0.98560028*D);
+    const q=fixAngle(280.459+0.98564736*D);
+    const L=fixAngle(q+1.915*Math.sin(g*D2R)+0.020*Math.sin(2*g*D2R));
+    const e=23.439-0.00000036*D;
+    const RA=fixHour(Math.atan2(Math.cos(e*D2R)*Math.sin(L*D2R),Math.cos(L*D2R))*R2D/15);
+    const decl=Math.asin(Math.sin(e*D2R)*Math.sin(L*D2R))*R2D;
+    return {decl:decl, eqt:q/15-RA};
+  }
+  function midDay(j){return fixHour(12-sunPosition(j).eqt)}
+  function sunAngleTime(angle,j,dir){
+    const decl=sunPosition(j).decl;
+    const noon=midDay(j);
+    const cosT=(-Math.sin(angle*D2R)-Math.sin(decl*D2R)*Math.sin(lat*D2R))/(Math.cos(decl*D2R)*Math.cos(lat*D2R));
+    const t=(1/15)*Math.acos(Math.max(-1,Math.min(1,cosT)))*R2D;
+    return dir==='ccw'?noon-t:noon+t;
+  }
+  function asrTime(factor,j){
+    const decl=sunPosition(j).decl;
+    const angle=-Math.atan(1/(factor+Math.tan(Math.abs(lat-decl)*D2R)))*R2D;
+    return sunAngleTime(angle,j,'cw');
+  }
+  const tz=-date.getTimezoneOffset()/60;
+  const adj=t=>fixHour(t+tz-lon/15);
+  const fmt=t=>{if(!isFinite(t))return '--:--';const h=Math.floor(t),m=Math.floor((t-h)*60+0.5);if(m===60)return String(h+1).padStart(2,'0')+':00';return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')};
+  return {Fajr:fmt(adj(sunAngleTime(19.5,jd,'ccw'))),Sunrise:fmt(adj(sunAngleTime(0.833,jd,'ccw'))),Dhuhr:fmt(adj(midDay(jd))),Asr:fmt(adj(asrTime(1,jd))),Maghrib:fmt(adj(sunAngleTime(0.833,jd,'cw'))),Isha:fmt(adj(sunAngleTime(17.5,jd,'cw')))};
+}
 async function fetchPrayerTimes(){
   initGovernorates();
   const date=new Date();
   $('currentDateDisplay').textContent=date.toLocaleDateString('ar-EG',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
-  $('prayerTimesGrid').innerHTML='<div class="col-span-full text-slate-300 p-4">جارٍ تحميل مواقيت الصلاة...</div>';
+  $('prayerTimesGrid').innerHTML='<div class="col-span-full text-slate-300 p-4">جارٍ حساب مواقيت الصلاة...</div>';
   $('prayerStatus').textContent='';
   const savedLocation=(()=>{try{return JSON.parse(localStorage.getItem('prayer-location-world')||'null')}catch(e){return null}})();
   const key=$('governorateSelect')?.value||'cairo', gov=EGYPT_GOVERNORATES[key]||EGYPT_GOVERNORATES.cairo;
   const location=savedLocation||{name:gov.name,lat:gov.lat,lon:gov.lon};
   if($('worldLocationStatus')) $('worldLocationStatus').textContent='المدينة المعتمدة: '+location.name+' — يتم حساب المواقيت حسب إحداثياتها.';
-  const dateParam=`${String(date.getDate()).padStart(2,'0')}-${String(date.getMonth()+1).padStart(2,'0')}-${date.getFullYear()}`;
-  try{
-    const url=`https://api.aladhan.com/v1/timings/${dateParam}?latitude=${location.lat}&longitude=${location.lon}&method=5`;
-    const r=await fetch(url);if(!r.ok)throw Error('HTTP '+r.status);
-    const j=await r.json();if(j.code!==200||!j.data?.timings)throw Error('Invalid response');
-    const tz=j.data.meta?.timezone;
-    if($('currentDateDisplay') && tz){try{$('currentDateDisplay').textContent=new Intl.DateTimeFormat('ar',{timeZone:tz,weekday:'long',year:'numeric',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date())+' ('+location.name+')';}catch(e){}}
-    const t=j.data.timings; window.__islamPrayerRaw={Fajr:t.Fajr,Dhuhr:t.Dhuhr,Asr:t.Asr,Maghrib:t.Maghrib,Isha:t.Isha}; window.__islamPrayerDate=new Date().toLocaleDateString('en-CA'); if(window.islamIsNative){[['الفجر',t.Fajr],['الظهر',t.Dhuhr],['العصر',t.Asr],['المغرب',t.Maghrib],['العشاء',t.Isha]].forEach(([n,v],i)=>islamSchedulePrayer(100+i,String(v).slice(0,5),n));}const entries=[['الفجر',t.Fajr],['الشروق',t.Sunrise],['الظهر',t.Dhuhr],['العصر',t.Asr],['المغرب',t.Maghrib],['العشاء',t.Isha]];
-    $('prayerTimesGrid').innerHTML='';entries.forEach(([n,v])=>{const d=document.createElement('div');d.className='bg-islamic-800 p-4 rounded-xl';const h=document.createElement('h3');h.className='text-islamic-gold font-bold';h.textContent=n;const p=document.createElement('p');p.className='text-xl';p.textContent=formatPrayerTime(v);d.append(h,p);$('prayerTimesGrid').append(d)});
-    const hijri=j.data.date?.hijri;$('hijriDateDisplay').textContent=hijri?`التاريخ الهجري: ${hijri.weekday?.ar||''} ${hijri.day||''} ${hijri.month?.ar||''} ${hijri.year||''} هـ`:'';
-    $('prayerStatus').textContent=`الموقع المختار: ${location.name} — المواقيت محسوبة حسب الإحداثيات. طريقة الحساب: النظام يختار تقديرًا مناسبًا للموقع تلقائيًا. قد تختلف الدقائق بين التطبيقات حسب طريقة حساب الفجر والعشاء؛ يمكنك مقارنة النتيجة بتقويم المسجد المحلي.`;
-  }catch(e){$('prayerTimesGrid').innerHTML='<div class="col-span-full bg-red-900/30 text-red-200 p-4 rounded-xl">لم نتمكن من تحميل المواقيت الآن.</div>';$('prayerStatus').textContent='تأكد من اتصال الإنترنت ثم افتح القسم مرة أخرى. قد تتأخر الخدمة أحيانًا.';$('hijriDateDisplay').textContent='';}
+  const t=islamComputePrayerTimes(location.lat,location.lon,date);
+  window.__islamPrayerRaw={Fajr:t.Fajr,Dhuhr:t.Dhuhr,Asr:t.Asr,Maghrib:t.Maghrib,Isha:t.Isha}; window.__islamPrayerDate=new Date().toLocaleDateString('en-CA');
+  if(window.islamIsNative){[['الفجر',t.Fajr],['الظهر',t.Dhuhr],['العصر',t.Asr],['المغرب',t.Maghrib],['العشاء',t.Isha]].forEach(([n,v],i)=>islamSchedulePrayer(100+i,String(v).slice(0,5),n));}
+  const entries=[['الفجر',t.Fajr],['الشروق',t.Sunrise],['الظهر',t.Dhuhr],['العصر',t.Asr],['المغرب',t.Maghrib],['العشاء',t.Isha]];
+  $('prayerTimesGrid').innerHTML='';entries.forEach(([n,v])=>{const d=document.createElement('div');d.className='bg-islamic-800 p-4 rounded-xl';const h=document.createElement('h3');h.className='text-islamic-gold font-bold';h.textContent=n;const p=document.createElement('p');p.className='text-xl';p.textContent=formatPrayerTime(v);d.append(h,p);$('prayerTimesGrid').append(d)});
+  try{const hj=new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(date);$('hijriDateDisplay').textContent='التاريخ الهجري: '+hj+' هـ';}catch(e){$('hijriDateDisplay').textContent='';}
+  $('prayerStatus').textContent=`الموقع المختار: ${location.name} — المواقيت محسوبة محليًا على جهازك وتعمل دون إنترنت (طريقة الهيئة المصرية العامة للمساحة). قد تختلف الدقائق قليلًا بين التطبيقات حسب طريقة الحساب؛ يمكنك مقارنة النتيجة بتقويم المسجد المحلي.`;
 }
 const KAABA={lat:21.4225,lon:39.8262};let qiblaBearing=null;
 function bearingToKaaba(lat,lon){const rad=x=>x*Math.PI/180,deg=x=>x*180/Math.PI;let p1=rad(lat),p2=rad(KAABA.lat),dl=rad(KAABA.lon-lon);let y=Math.sin(dl),x=Math.cos(p1)*Math.tan(p2)-Math.sin(p1)*Math.cos(dl);return (deg(Math.atan2(y,x))+360)%360}
-async function initQibla(){if(window.islamIsNative){islamStartCompass();}let status=$('compassStatus');status.textContent='جارٍ طلب الموقع...';if(location.protocol==='file:' || location.protocol==='content:'){status.textContent='';return}if(!navigator.geolocation){status.textContent='المتصفح لا يدعم تحديد الموقع.';return}navigator.geolocation.getCurrentPosition(async pos=>{let {latitude:lat,longitude:lon}=pos.coords;qiblaBearing=bearingToKaaba(lat,lon);window.islamQiblaBearing=qiblaBearing;$('qiblaResult').textContent=`اتجاه القبلة من الشمال الحقيقي: ${qiblaBearing.toFixed(1)}°`;rotateQibla(0);status.textContent='تم حساب الاتجاه من موقعك. السهم يوضح اتجاه القبلة نسبةً إلى الشمال؛ قد لا يدور تلقائيًا مع الهاتف دون دعم حساس الاتجاه.';if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){try{let perm=await DeviceOrientationEvent.requestPermission();if(perm==='granted'){window.addEventListener('deviceorientationabsolute',orientationHandler,true);window.addEventListener('deviceorientation',orientationHandler,true);status.textContent='تم حساب القبلة. حرّك الهاتف بشكل مسطح لمعايرة البوصلة.'}}catch(e){}}else if('ondeviceorientationabsolute' in window){window.addEventListener('deviceorientationabsolute',orientationHandler,true)}else if('ondeviceorientation' in window){window.addEventListener('deviceorientation',orientationHandler,true)}},err=>{status.textContent=err.code===1?'تم رفض إذن الموقع. اسمح للموقع بالوصول للموقع من إعدادات المتصفح.':'تعذر تحديد موقعك. تأكد من تفعيل GPS واتصال الإنترنت.'},{enableHighAccuracy:true,timeout:15000,maximumAge:60000})}
+async function initQibla(){if(window.islamIsNative){islamStartCompass();}let status=$('compassStatus');status.textContent='جارٍ طلب الموقع...';if(location.protocol==='file:' || location.protocol==='content:'){status.textContent='';return}if(!navigator.geolocation){status.textContent='المتصفح لا يدعم تحديد الموقع.';return}navigator.geolocation.getCurrentPosition(async pos=>{let {latitude:lat,longitude:lon}=pos.coords;qiblaBearing=bearingToKaaba(lat,lon);window.islamQiblaBearing=qiblaBearing;$('qiblaResult').textContent=`اتجاه القبلة من الشمال الحقيقي: ${qiblaBearing.toFixed(1)}°`;rotateQibla(0);status.textContent=window.islamIsNative?'تم حساب القبلة من موقعك. حرّك الهاتف ببطء وستجد السهم يدور معك ليشير إلى اتجاه القبلة.':'تم حساب الاتجاه من موقعك. السهم يوضح اتجاه القبلة نسبةً إلى الشمال؛ قد لا يدور تلقائيًا مع الهاتف دون دعم حساس الاتجاه.';if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){try{let perm=await DeviceOrientationEvent.requestPermission();if(perm==='granted'){window.addEventListener('deviceorientationabsolute',orientationHandler,true);window.addEventListener('deviceorientation',orientationHandler,true);status.textContent='تم حساب القبلة. حرّك الهاتف بشكل مسطح لمعايرة البوصلة.'}}catch(e){}}else if(window.islamIsNative){islamStartCompass();}else if('ondeviceorientationabsolute' in window){window.addEventListener('deviceorientationabsolute',orientationHandler,true)}else if('ondeviceorientation' in window){window.addEventListener('deviceorientation',orientationHandler,true)}},err=>{status.textContent=err.code===1?'تم رفض إذن الموقع. اسمح للموقع بالوصول للموقع من إعدادات المتصفح.':'تعذر تحديد موقعك. تأكد من تفعيل GPS.'},{enableHighAccuracy:true,timeout:15000,maximumAge:60000})}
 function orientationHandler(e){if(window.islamIsNative)return;if(window.islamIsNative&&!e.__native)return;let heading=null;if(typeof e.webkitCompassHeading==='number')heading=e.webkitCompassHeading;else if(typeof e.alpha==='number')heading=(360-e.alpha)%360;if(heading!==null&&qiblaBearing!==null)rotateQibla(qiblaBearing-heading)}
-function rotateQibla(deg){$('compassArrow').style.transform=`rotate(${deg}deg)`}
+function rotateQibla(deg){$('compassArrow').style.transform=`rotate(${deg-45}deg)`}
 
 </script>
 
@@ -2389,7 +2419,7 @@ async function previewAdhan(id){
 renderAdhanSettings();
 
 // تسجيل Service Worker عند النشر عبر HTTPS لتمكين التثبيت وبعض العمل دون اتصال.
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+if (!window.islamIsNative && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js')
       .then(() => navigator.serviceWorker.ready)
@@ -2400,7 +2430,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
       .catch((error) => {
         console.error('Service Worker registration failed:', error);
         const status = document.getElementById('installAppStatus');
-        if (status) status.textContent = 'تعذر تجهيز التثبيت: فشل تسجيل Service Worker. تأكد من رفع ملف sw.js بجوار index.html.';
+        if (status) status.textContent = 'تعذر تجهيز التثبيت الآن؛ حاول مرة أخرى لاحقًا.';
       });
   });
 }
@@ -3190,7 +3220,7 @@ body.qiraat-page-active{overflow:hidden}
       return;
     }
     a.dataset.playbackMode='surah';a.dataset.playingSurah=String(sn);a.dataset.autoNextSurah='on';a.src=url;a.load();
-    a.onerror=()=>{const msg=(sn===1&&/المنشاوي|minshawi/i.test(readerName+' '+(sel?.value||'')))?'تعذر تحميل ملف الفاتحة المحلي؛ تأكد من رفع 001.mp3 بجوار index.html على Firebase.':'تعذر تحميل ملف التلاوة؛ تحقق من الاتصال.';if($('audioStatus'))$('audioStatus').textContent=msg;if($('mainPlayerStatus'))$('mainPlayerStatus').textContent=msg;};
+    a.onerror=()=>{const msg=(sn===1&&/المنشاوي|minshawi/i.test(readerName+' '+(sel?.value||'')))?'تعذر تحميل ملف الفاتحة المحلي؛ حاول مرة أخرى.':'تعذر تحميل ملف التلاوة؛ تحقق من الاتصال.';if($('audioStatus'))$('audioStatus').textContent=msg;if($('mainPlayerStatus'))$('mainPlayerStatus').textContent=msg;};
     if($('mainPlayerStatus'))$('mainPlayerStatus').textContent='جارٍ تحميل التلاوة…';
     try{
       await a.play();
@@ -5213,13 +5243,13 @@ window.openExtraPage=function(id,fromPop=false){
      body=`<article class="extra-card" style="background:linear-gradient(155deg,#06452f,#021d18);border:2px solid #e8c968;border-radius:22px">
        <button type="button" class="extra-btn" onclick="openExtraPage('governorateAdventures',true)">← رجوع لمغامرات المحافظات</button>
        <p style="text-align:center;color:#fff5d4">اختار التسجيل اللي تحب تسمعه، واستخدم أزرار المشغّل للإيقاف والاستكمال والتقديم.</p>
-       <div class="quran-story-list">${region.items.map((x,i)=>`<section class="extra-card" style="margin:10px 0;padding:14px"><h3 style="color:#ffdf83;line-height:1.8">${i+1}. ${escapeAdventureText(x.title)}</h3><audio controls preload="metadata" playsinline style="display:block;width:100%;max-width:100%" src="./${x.src}" onerror="this.parentElement.querySelector('.adventure-status').textContent='تعذر تحميل التسجيل. تأكد من رفع مجلد audio/governorate-adventures كاملًا بجوار index.html.'"></audio><p class="adventure-status" aria-live="polite" style="font-size:13px;color:#ffdf83;margin-top:8px">اضغط ▶ للاستماع.</p></section>`).join('')}</div>
+       <div class="quran-story-list">${region.items.map((x,i)=>`<section class="extra-card" style="margin:10px 0;padding:14px"><h3 style="color:#ffdf83;line-height:1.8">${i+1}. ${escapeAdventureText(x.title)}</h3><audio controls preload="metadata" playsinline style="display:block;width:100%;max-width:100%" src="./${x.src}" onerror="this.parentElement.querySelector('.adventure-status').textContent='هذا التسجيل غير متوفر في النسخة الحالية، ويمكنك قراءة القصة مكتوبة بالأسفل.'"></audio><p class="adventure-status" aria-live="polite" style="font-size:13px;color:#ffdf83;margin-top:8px">اضغط ▶ للاستماع.</p></section>`).join('')}</div>
      </article>`;
    } else { title='مغامرات المحافظات'; body=`<p>لم يتم العثور على هذه المحافظة.</p><button class="extra-btn" onclick="openExtraPage('governorateAdventures',true)">رجوع للمحافظات</button>`; }
  }
 
  else if(id==='youngGenius'){title='أكاديمية العبقري الصغير';body=`<article class="extra-card" style="text-align:center;background:linear-gradient(180deg,#e8fbff 0%,#d5f8e9 55%,#fff4cf 100%);padding:18px;border:3px solid #d8bd68;border-radius:24px;color:#124c40;box-shadow:0 8px 22px rgba(4,49,37,.16)"><img src="images/dashboard-icons/young-genius-academy.webp" alt="أكاديمية العبقري الصغير" loading="eager" style="display:block;width:100%;max-height:360px;object-fit:contain;border-radius:18px"><div style="margin:18px 0;padding:16px 12px;border-radius:20px;background:linear-gradient(135deg,#0b5844,#126c51);border:2px solid #e6c86a;color:#fff5d4"><h2 style="margin:0 0 10px;font-size:clamp(23px,5vw,30px);line-height:1.5;font-weight:900">🌟 أهلًا بأبطال أكاديمية العبقري الصغير! 🌟</h2><p style="font-size:18px;line-height:2;font-weight:800;margin:0">هيا نفتح أبواب المعرفة، ونكتشف معًا أشياء جميلة ومفيدة! 📚✨</p></div><p style="font-size:18px;line-height:2;font-weight:700;margin:14px 0">في رحلتنا سنتعلّم الأخلاق الطيبة، ونستمع إلى أناشيد محبّبة، ونتعرّف على معانٍ إسلامية جميلة، ونأخذ من كل حكاية درسًا يساعدنا أن نكون صادقين ورحماء، ونحترم أهلنا ونساعد أصحابنا. 🤝💛</p><button type="button" class="extra-btn" onclick="openExtraPage('academyNasheeds')" style="display:block;width:100%;margin:18px 0;padding:18px;background:linear-gradient(135deg,#0b5844,#137253);color:#fff5d4;border:2px solid #d8bd68;border-radius:16px;font-size:20px;font-weight:900">🎵 هيا إلى أناشيد أكاديمية العبقري الصغير ←</button><button type="button" id="misbahJannahAcademyButton" class="extra-btn" onclick="window.__misbahOpenLamp()" style="display:flex;width:100%;min-height:74px;align-items:center;justify-content:center;gap:12px;margin:14px 0;background:linear-gradient(135deg,#fff1a8,#f2c451);color:#164b37;border:3px solid #d5aa40;border-radius:18px;box-shadow:0 6px 0 #a87b24;font-size:22px;font-weight:900"><span style="font-size:32px">🏮</span><span>مصابيح الجنة</span><span style="font-size:26px">✨</span></button><section style="margin:22px 0;padding:18px 14px;border-radius:20px;background:linear-gradient(135deg,#fff9df,#fff0b8);border:2px solid #d8bd68;color:#124c40;text-align:center"><h2 style="margin:0 0 8px;font-size:22px;color:#0b5844">🌟 تابعونا وخلّوا المغامرة مستمرة! 🌟</h2><p style="margin:0 0 12px;line-height:1.9">تابعوا أكاديمية العبقري الصغير على يوتيوب وفيسبوك وتيك توك، واستمتعوا بمزيد من المحتوى المفيد للأطفال.</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:18px"><a href="https://youtube.com/channel/UCN4wXShazk8EJd_Lbqk0bXQ?si=XCFS3W3IcRXXbAhx" target="_blank" rel="noopener noreferrer" class="extra-btn" style="text-decoration:none;background:#e62117;color:white">▶️ قناة يوتيوب</a><a href="https://www.tiktok.com/@user7812516001519?_r=1&_t=ZS-9Au6Wm6a1yw" target="_blank" rel="noopener noreferrer" class="extra-btn" style="text-decoration:none;background:#171717;color:white">♪ تيك توك</a><a href="https://www.facebook.com/share/v/1FCkZVkopm/" target="_blank" rel="noopener noreferrer" class="extra-btn" style="text-decoration:none;background:#1877f2;color:white">f فيسبوك</a></div><p style="font-size:14px;line-height:1.9;margin-top:14px;font-weight:800">🎵 تابعونا على قناة تيك توك لمشاهدة الجديد أولًا بأول! 🌈</p></section><div style="margin-top:30px;padding:20px 15px;border-radius:22px;background:linear-gradient(180deg,#fff9e6,#fff0c2);border:3px double #c99a2e;color:#594016"><div style="font-size:32px;margin-bottom:6px">🌷🤍🌷</div><h2 style="margin:0 0 12px;color:#805b13;font-size:23px;line-height:1.6">كلمة شكر وتقدير</h2><p style="font-size:17px;line-height:2;margin:0 0 12px">نتقدّم بخالص الشكر والتقدير إلى <strong>أكاديمية العبقري الصغير</strong>، وإلى <strong>الشيخ وائل محمود</strong>، على كرم السماح لنا بالاستفادة من محتوى الأكاديمية وإضافة ما أُتيح لنا منه إلى هذا البرنامج؛ ليكون بابًا للتعلّم والمتعة والفائدة لأطفالنا.</p><p style="font-size:17px;line-height:2;margin:0 0 12px">نسأل الله أن يبارك في جهودكم، وأن يجعل ما تقدّمونه من علم نافع وعمل طيب في ميزان حسناتكم، وأن ينفع به الأطفال والأسر، ويجزيكم خير الجزاء. 🤲</p><p style="font-size:16px;line-height:1.9;font-weight:900;margin:0;color:#805b13">شكرًا لكم على عطائكم، وعلى كل خطوة تزرع حبّ العلم والخُلُق الجميل في قلوب الصغار. 🌟</p></div></article>`;}
- else if(id==='academyNasheeds'){title='أناشيد أكاديمية العبقري الصغير';const academySongs=[["أنا إنسان","audio/academy-nasheeds/01.mp3"],["العصفورة","audio/academy-nasheeds/02.mp3"],["بحبك ياسناني 🥰","audio/academy-nasheeds/03.mp3"],["حسن الخلق","audio/academy-nasheeds/04.mp3"],["نشيد سلطة الفواكه ","audio/academy-nasheeds/05.mp3"],["عمو الصياد ( شكر الله على رزقه الوفير )","audio/academy-nasheeds/06.mp3"],["نشيد ( أصحى من نومي ) رقم ٣ من كتاب مصابيح الجنة الخاص بالأكاديمية   أكاديمية العبقري(MP3","audio/academy-nasheeds/07.mp3"],["نشيد أمي","audio/academy-nasheeds/08.mp3"],["نشيد أنا مسلم","audio/academy-nasheeds/09.mp3"],["نشيد الأكاديمية  ( أطفال العبقري الصغير )   أكاديمية العبقري الصغير","audio/academy-nasheeds/10.mp3"],["نشيد الأكاديمية الرسمي ( أطفال العبقري الصغير )","audio/academy-nasheeds/11.mp3"],["نشيد الفتى المهذب","audio/academy-nasheeds/12.mp3"],["نشيد الفرخة الكبيرة","audio/academy-nasheeds/13.mp3"],["نشيد الله أكبر","audio/academy-nasheeds/14.mp3"],["نشيد الله الواحد","audio/academy-nasheeds/15.mp3"],["نشيد النظافة من الإيمان","audio/academy-nasheeds/16.mp3"],["نشيد انظر للتفاحة","audio/academy-nasheeds/17.mp3"],["نشيد بر الوالدين","audio/academy-nasheeds/18.mp3"],["نشيد بسم الله","audio/academy-nasheeds/19.mp3"],["نشيد شرط الايمان","audio/academy-nasheeds/20.mp3"],["نشيد علو الهمة   تأليف وائل محمود   كتاب مصابيح الجنة الخاص بالأكاديمية","audio/academy-nasheeds/21.mp3"],["واحد هو ربي","audio/academy-nasheeds/22.mp3"]];body=`<article class="extra-card" style="background:linear-gradient(180deg,#e1fbff,#c4f7e9);color:#124c40"><h2 style="text-align:center;color:#0b5844">🎵 أناشيد أكاديمية العبقري الصغير</h2><p style="text-align:center">الأناشيد المسجلة تظهر بمشغّل صوت، ويمكنك إيقافها والتقديم والتأخير. العناصر التي لا يتوفر لها تسجيل تعرض محتواها المكتوب.</p><div class="academy-audio-list">${academySongs.map((x,i)=>`<section class="extra-card" style="margin:12px 0;background:#104d3c;color:#fff5d4;border:2px solid #d8bd68"><h3 style="color:#ffdf83">${i+1}. ${x[0]}</h3>${x[1].startsWith('youtube:')?`<div style="position:relative;width:100%;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#000"><iframe title="${x[0]}" src="https://www.youtube-nocookie.com/embed/${x[1].slice(8)}?playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="eager" style="width:100%;height:100%;border:0"></iframe></div><p style="font-size:13px">شغّل النشيد من المشغّل هنا، ويمكنك الإيقاف والتقديم والتأخير. يحتاج إنترنت.</p>`:`<audio controls preload="metadata" playsinline style="width:100%" src="./${x[1]}" onplay="document.querySelectorAll('.academy-audio-list audio').forEach(a=>{if(a!==this)a.pause()})" onerror="this.insertAdjacentHTML('afterend','<p style=&quot;color:#b00020&quot;>تعذر تحميل الملف الصوتي. تأكد من رفع مجلد audio كاملًا بجوار index.html مع الحفاظ على مسارات الملفات، ثم استبدل الملفات القديمة على الاستضافة.</p>')"></audio>`}</section>`).join('')}</div></article>`;}
+ else if(id==='academyNasheeds'){title='أناشيد أكاديمية العبقري الصغير';const academySongs=[["أنا إنسان","audio/academy-nasheeds/01.mp3"],["العصفورة","audio/academy-nasheeds/02.mp3"],["بحبك ياسناني 🥰","audio/academy-nasheeds/03.mp3"],["حسن الخلق","audio/academy-nasheeds/04.mp3"],["نشيد سلطة الفواكه ","audio/academy-nasheeds/05.mp3"],["عمو الصياد ( شكر الله على رزقه الوفير )","audio/academy-nasheeds/06.mp3"],["نشيد ( أصحى من نومي ) رقم ٣ من كتاب مصابيح الجنة الخاص بالأكاديمية   أكاديمية العبقري(MP3","audio/academy-nasheeds/07.mp3"],["نشيد أمي","audio/academy-nasheeds/08.mp3"],["نشيد أنا مسلم","audio/academy-nasheeds/09.mp3"],["نشيد الأكاديمية  ( أطفال العبقري الصغير )   أكاديمية العبقري الصغير","audio/academy-nasheeds/10.mp3"],["نشيد الأكاديمية الرسمي ( أطفال العبقري الصغير )","audio/academy-nasheeds/11.mp3"],["نشيد الفتى المهذب","audio/academy-nasheeds/12.mp3"],["نشيد الفرخة الكبيرة","audio/academy-nasheeds/13.mp3"],["نشيد الله أكبر","audio/academy-nasheeds/14.mp3"],["نشيد الله الواحد","audio/academy-nasheeds/15.mp3"],["نشيد النظافة من الإيمان","audio/academy-nasheeds/16.mp3"],["نشيد انظر للتفاحة","audio/academy-nasheeds/17.mp3"],["نشيد بر الوالدين","audio/academy-nasheeds/18.mp3"],["نشيد بسم الله","audio/academy-nasheeds/19.mp3"],["نشيد شرط الايمان","audio/academy-nasheeds/20.mp3"],["نشيد علو الهمة   تأليف وائل محمود   كتاب مصابيح الجنة الخاص بالأكاديمية","audio/academy-nasheeds/21.mp3"],["واحد هو ربي","audio/academy-nasheeds/22.mp3"]];body=`<article class="extra-card" style="background:linear-gradient(180deg,#e1fbff,#c4f7e9);color:#124c40"><h2 style="text-align:center;color:#0b5844">🎵 أناشيد أكاديمية العبقري الصغير</h2><p style="text-align:center">الأناشيد المسجلة تظهر بمشغّل صوت، ويمكنك إيقافها والتقديم والتأخير. العناصر التي لا يتوفر لها تسجيل تعرض محتواها المكتوب.</p><div class="academy-audio-list">${academySongs.map((x,i)=>`<section class="extra-card" style="margin:12px 0;background:#104d3c;color:#fff5d4;border:2px solid #d8bd68"><h3 style="color:#ffdf83">${i+1}. ${x[0]}</h3>${x[1].startsWith('youtube:')?`<div style="position:relative;width:100%;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#000"><iframe title="${x[0]}" src="https://www.youtube-nocookie.com/embed/${x[1].slice(8)}?playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="eager" style="width:100%;height:100%;border:0"></iframe></div><p style="font-size:13px">شغّل النشيد من المشغّل هنا، ويمكنك الإيقاف والتقديم والتأخير. يحتاج إنترنت.</p>`:`<audio controls preload="metadata" playsinline style="width:100%" src="./${x[1]}" onplay="document.querySelectorAll('.academy-audio-list audio').forEach(a=>{if(a!==this)a.pause()})"></audio>`}</section>`).join('')}</div></article>`;}
  else if(id==='prophetStories'){const cat=window.__storyCategory||'quran';title=cat==='hub'?'عالم القصص':cat==='quran'?'قصص من القرآن':cat==='prophets'?'قصص الأنبياء':'قصص الصحابة';if(cat==='hub'){body=`<article class="extra-card" style="padding:12px;background:linear-gradient(155deg,#06452f,#021d18);border:2px solid #e8c968;border-radius:22px"><p style="text-align:center;color:#fff5d4;font-weight:700;margin:0 0 14px">اختار حكايتك الجميلة يا بطل!</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px"><button type="button" class="extra-card" style="padding:8px;text-align:center;background:linear-gradient(160deg,#a855f7,#5b21b6);border:2px solid #ffe08a;border-radius:18px;color:#fff8dc;font-weight:900;box-shadow:0 5px 12px rgba(0,0,0,.2)" onclick="window.__storyCategory='prophets';openExtraPage('prophetStories',true)"><img src="images/dashboard-icons/stories-prophets.webp" alt="قصص الأنبياء" loading="eager" style="display:block;width:100%;height:clamp(105px,30vw,190px);object-fit:cover;object-position:center;border-radius:10px;border:0!important;outline:0!important;box-shadow:none!important;margin-bottom:6px"><span style="font-size:18px;color:#ffdf83">🌙 قصص الأنبياء</span></button><button type="button" class="extra-card" style="padding:8px;text-align:center;background:linear-gradient(160deg,#f59e0b,#b45309);border:2px solid #ffe08a;border-radius:18px;color:#fff8dc;font-weight:900;box-shadow:0 5px 12px rgba(0,0,0,.2)" onclick="window.__storyCategory='companions';openExtraPage('prophetStories',true)"><img src="images/dashboard-icons/stories-companions.webp" alt="قصص الصحابة" loading="eager" style="display:block;width:100%;height:clamp(105px,30vw,190px);object-fit:cover;object-position:center;border-radius:10px;border:0!important;outline:0!important;box-shadow:none!important;margin-bottom:6px"><span style="font-size:18px;color:#ffdf83">🤝 قصص الصحابة</span></button><button type="button" class="extra-card" style="padding:8px;text-align:center;background:linear-gradient(160deg,#059669,#064e3b);border:2px solid #ffe08a;border-radius:18px;color:#fff8dc;font-weight:900;box-shadow:0 5px 12px rgba(0,0,0,.2)" onclick="window.__storyCategory='quran';openExtraPage('prophetStories',true)"><img src="images/dashboard-icons/stories-quran.webp" alt="قصص من القرآن" loading="eager" style="display:block;width:100%;height:clamp(105px,30vw,190px);object-fit:cover;object-position:center;border-radius:10px;border:0!important;outline:0!important;box-shadow:none!important;margin-bottom:6px"><span style="font-size:18px;color:#ffdf83">📖 قصص من القرآن</span></button></div></article>`;}
 else {
 const uploadedProphets=[
@@ -5248,7 +5278,7 @@ const uploadedCompanions=[
 ['عمر بن الخطاب رضي الله عنه','videos/companions/umar.mp4','⚔️'],
 ['خالد بن الوليد رضي الله عنه','videos/companions/khalid.mp4','🗡️']
 ];
-const renderVideoStories=(heading,items,icon)=>`<article class="extra-card"><button type="button" class="extra-btn" onclick="window.__storyCategory='hub';openExtraPage('prophetStories',true)">← رجوع لقسم القصص</button><p style="text-align:center;color:#f6df9b">اضغط على الفيديو لتشغيله. يبدأ تحميل الفيديو عند الضغط فقط لتقليل استهلاك الإنترنت.</p><div class="quran-story-list">${items.map((x,i)=>`<section class="extra-card story-video-card" style="margin:10px 0;padding:12px"><h3 style="color:#ffdf83;line-height:1.8;margin:0 0 8px">${i+1}. ${x[2]} ${x[0]}</h3><video controls playsinline preload="metadata" onerror="this.parentElement.querySelector('.story-play-status').textContent='تعذر تشغيل الفيديو. تأكد من رفع مجلد videos بجوار index.html.'" style="display:block;width:100%;max-width:100%;max-height:70vh;border-radius:14px;background:#031b15" ><source src="./${x[1]}" type="video/mp4">متصفحك لا يدعم تشغيل الفيديو.</video><p class="story-play-status" aria-live="polite" style="font-size:13px;color:#ffdf83;margin-top:8px">اضغط ▶ لتشغيل الفيديو.</p></section>`).join('')}</div></article>`;
+const renderVideoStories=(heading,items,icon)=>`<article class="extra-card"><button type="button" class="extra-btn" onclick="window.__storyCategory='hub';openExtraPage('prophetStories',true)">← رجوع لقسم القصص</button><p style="text-align:center;color:#f6df9b">اضغط على الفيديو لتشغيله. يبدأ تحميل الفيديو عند الضغط فقط لتقليل استهلاك الإنترنت.</p><div class="quran-story-list">${items.map((x,i)=>`<section class="extra-card story-video-card" style="margin:10px 0;padding:12px"><h3 style="color:#ffdf83;line-height:1.8;margin:0 0 8px">${i+1}. ${x[2]} ${x[0]}</h3><video controls playsinline preload="metadata" onerror="this.parentElement.querySelector('.story-play-status').textContent='تعذر تشغيل الفيديو؛ حاول مرة أخرى.'" style="display:block;width:100%;max-width:100%;max-height:70vh;border-radius:14px;background:#031b15" ><source src="./${x[1]}" type="video/mp4">متصفحك لا يدعم تشغيل الفيديو.</video><p class="story-play-status" aria-live="polite" style="font-size:13px;color:#ffdf83;margin-top:8px">اضغط ▶ لتشغيل الفيديو.</p></section>`).join('')}</div></article>`;
 if(cat==='prophets'){body=renderVideoStories('قصص الأنبياء',uploadedProphets,'🌙');}
 else if(cat==='companions'){body=renderVideoStories('قصص الصحابة',uploadedCompanions,'🤝');}
 else if(cat==='quran'){const uploadedQuran=[
@@ -6666,7 +6696,7 @@ function playQuranStory(heading){try{const card=heading?.closest('section.extra-
     localNasheedAudio.addEventListener('playing',()=>setStatus('النشيد يعمل من ملف محلي.'));
     localNasheedAudio.addEventListener('pause',()=>{if(!localNasheedAudio.ended)setStatus('النشيد متوقف مؤقتًا.');});
     localNasheedAudio.addEventListener('ended',()=>setStatus('انتهى النشيد.'));
-    localNasheedAudio.addEventListener('error',()=>setStatus('تعذر فتح ملف النشيد: '+path+' — تأكد من رفع مجلد audio كاملًا بجوار index.html.'));
+    localNasheedAudio.addEventListener('error',()=>setStatus('تعذر فتح ملف النشيد؛ حاول مرة أخرى.'));
     localNasheedAudio.play().then(()=>setStatus('النشيد يعمل.')).catch(()=>setStatus('اضغط تشغيل في مشغل النشيد الظاهر.'));
   };
 })();
@@ -7384,6 +7414,7 @@ window.startQuizCategory=(id,label)=>start(id,label,null);window.startKidsQuizBy
 
 <!-- v183: make the visible back controls reliably tappable on Android touch screens. -->
 <style id="islam-release-layout-and-startup-20261030">
+#splashScreen{display:none!important}
 html,body{margin:0!important;overflow-x:hidden!important}
 #splashScreen{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;height:100dvh!important;display:block;overflow:hidden!important;background:#031b14!important;z-index:2147483100!important}
 #splashPoster{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;object-fit:fill!important;object-position:center!important}
@@ -7407,13 +7438,14 @@ html,body{margin:0!important;overflow-x:hidden!important}
     if(welcome){welcome.style.display='block';welcome.setAttribute('aria-hidden','false');}
   }
   function start(){
+    // فتح مباشر على الشاشة الرئيسية: لا شاشة بداية ولا شاشة إهداء عند التشغيل.
     var splash=document.getElementById('splashScreen');
     var welcome=document.getElementById('welcomeScreen');
     var main=document.getElementById('mainAppContent');
-    if(main && !main.classList.contains('hidden')){if(splash)splash.style.display='none';return;}
-    if(splash)splash.style.display='block';
+    if(splash){splash.style.display='none';splash.setAttribute('aria-hidden','true');}
     if(welcome){welcome.style.display='none';welcome.setAttribute('aria-hidden','true');}
-    window.setTimeout(showDedication,3000);
+    if(main)main.classList.remove('hidden');
+    if(typeof window.showDashHome==='function'){try{window.showDashHome();}catch(e){}}
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
 
@@ -7422,7 +7454,7 @@ html,body{margin:0!important;overflow-x:hidden!important}
   function localFatiha(audio){
     if(!audio)return false;
     try{audio.pause();audio.src=new URL('./001.mp3?v=20261030-10',document.baseURI).href;audio.currentTime=0;audio.dataset.playbackMode='surah';audio.dataset.playingSurah='1';audio.load();
-      var promise=audio.play();if(promise&&promise.catch)promise.catch(function(){var st=document.getElementById('audioStatus')||document.getElementById('fullPlayerStatus');if(st)st.textContent='تعذر تشغيل تسجيل الفاتحة المحلي؛ تأكد من وجود 001.mp3 بجوار index.html.';});
+      var promise=audio.play();if(promise&&promise.catch)promise.catch(function(){var st=document.getElementById('audioStatus')||document.getElementById('fullPlayerStatus');if(st)st.textContent='تعذر تشغيل تسجيل الفاتحة المحلي؛ حاول مرة أخرى.';});
       var status=document.getElementById('audioStatus')||document.getElementById('fullPlayerStatus');if(status)status.textContent='تشغيل الفاتحة بالتسجيل المحلي الأصلي (حوالي 52 ثانية).';audio.addEventListener('loadedmetadata',function onMeta(){audio.removeEventListener('loadedmetadata',onMeta);if(Number.isFinite(audio.duration)&&audio.duration>0){var d=Math.round(audio.duration);var label=Math.floor(d/60)+':'+String(d%60).padStart(2,'0');var dur=document.getElementById('audioDuration');if(dur)dur.textContent=label;var full=document.getElementById('fullAudioTime');if(full)full.textContent='0:00 / '+label;}},{once:true});
       return true;
     }catch(e){return false;}
@@ -7502,7 +7534,7 @@ window.playSurahAudio=function(){
  const audio=$('audioElement'),status=$('audioStatus'),mainStatus=$('mainPlayerStatus');
  if(!audio){if(status)status.textContent='مشغل الصوت غير موجود.';return;}
  audio.pause();audio.dataset.playbackMode='surah';audio.dataset.playingSurah='1';audio.dataset.autoNextSurah='on';
- audio.onerror=function(){const msg='تعذر تحميل ملف الفاتحة 001.mp3. تأكد من رفع الملف بجوار index.html بنفس الاسم.';if(status)status.textContent=msg;if(mainStatus)mainStatus.textContent=msg;};
+ audio.onerror=function(){const msg='تعذر تحميل ملف الفاتحة المحلي؛ حاول مرة أخرى.';if(status)status.textContent=msg;if(mainStatus)mainStatus.textContent=msg;};
  audio.onloadedmetadata=function(){const d=Math.round(audio.duration);if(Number.isFinite(d)&&d>0){const t=Math.floor(d/60)+':'+String(d%60).padStart(2,'0');const el=$('mainPlayerDuration');if(el)el.textContent=t;}};
  audio.onended=function(){if(typeof window.moveMainPlayerSurah==='function')window.moveMainPlayerSurah(1);};
  audio.src=new URL('./001.mp3',document.baseURI).href;audio.load();

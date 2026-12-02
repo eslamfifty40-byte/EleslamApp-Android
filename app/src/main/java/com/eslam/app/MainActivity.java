@@ -5,12 +5,11 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.AssetFileDescriptor;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -18,11 +17,16 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.webkit.WebViewAssetLoader;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 
 public class MainActivity extends Activity {
 
@@ -30,33 +34,27 @@ public class MainActivity extends Activity {
     static final String START_URL = "https://" + APP_HOST + "/assets/index.html";
     static final int REQ_LOCATION = 1001;
     static final int REQ_NOTIFY = 1002;
+    // لون خلفية التطبيق الداكن: يُستخدم من أول إطار حتى لا تظهر شاشة فاضية أو أيقونة بداية
+    static final int APP_BG = Color.parseColor("#031912");
 
     private WebView webView;
-    private ImageView splash;
     private AndroidBridge bridge;
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    private AppUpdater updater;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(APP_BG));
 
-        // شاشة البداية: صورة شاشة الإهداء تظهر لحد ما الصفحة تتحمل بالكامل
+        // فتح مباشر على واجهة التطبيق: لا صورة بداية ولا مؤشر انتظار فوق الصفحة.
         FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(APP_BG);
         webView = new WebView(this);
-        splash = new ImageView(this);
-        splash.setImageResource(R.drawable.splash_screen);
-        splash.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        root.addView(webView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(splash, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        spinner = new android.widget.ProgressBar(this);
-        FrameLayout.LayoutParams spLp = new FrameLayout.LayoutParams(120, 120, android.view.Gravity.CENTER_HORIZONTAL | android.view.Gravity.BOTTOM);
-        spLp.bottomMargin = 220;
-        root.addView(spinner, spLp);
-        spinner.setVisibility(View.VISIBLE);
-        // Keep the original splash image until the WebView is ready.
-        // The dedication screen is controlled by index.html only.
+        webView.setBackgroundColor(APP_BG);
+        root.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
         WebSettings s = webView.getSettings();
@@ -77,6 +75,11 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                // ملفات الوسائط المحلية (صوت/فيديو) تُخدَم هنا مباشرة مع دعم Range،
+                // لأن مشغّل الوسائط في المتصفح يحتاج ردود 206 Partial Content للتشغيل
+                // والتقديم والتأخير — وغيابها كان سبب خطأ «تعذر تحميل الملف الصوتي».
+                WebResourceResponse media = serveLocalMedia(request);
+                if (media != null) return media;
                 return loader.shouldInterceptRequest(request.getUrl());
             }
 
@@ -87,18 +90,10 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Intent.ACTION_VIEW, uri));
                 return true;
             }
-
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                hideSplash();
-            }
         });
 
         bridge = new AndroidBridge(this, webView);
         webView.addJavascriptInterface(bridge, "AndroidNative");
-
-        // لو الصفحة اتأخرت، نخفي شاشة البداية بعد 6 ثواني على أي حال
-        handler.postDelayed(this::hideSplash, 6000);
 
         webView.setWebChromeClient(new android.webkit.WebChromeClient() {
             @Override
@@ -118,12 +113,123 @@ public class MainActivity extends Activity {
 
         webView.loadUrl(START_URL);
 
+        // فحص تحديث داخل التطبيق (يعمل بهدوء؛ عند عدم وجود إنترنت أو تحديث لا يظهر شيء)
+        updater = new AppUpdater(this);
+        updater.checkOnLaunch();
+
         // أول مرة بس بعد التثبيت: نطلب إذن الموقع والإشعارات من أندرويد نفسه
         android.content.SharedPreferences prefs = getSharedPreferences("eslam_setup", MODE_PRIVATE);
         if (!prefs.getBoolean("asked_perms", false)) {
             prefs.edit().putBoolean("asked_perms", true).apply();
             askFirstLaunchPermissions();
         }
+    }
+
+    // ---------- خدمة الوسائط المحلية مع دعم HTTP Range (206) ----------
+    private WebResourceResponse serveLocalMedia(WebResourceRequest request) {
+        Uri uri = request.getUrl();
+        if (!APP_HOST.equals(uri.getHost())) return null;
+        String path = uri.getPath();
+        if (path == null || !path.startsWith("/assets/")) return null;
+        String assetPath = path.substring("/assets/".length());
+        String mime = mediaMime(assetPath);
+        if (mime == null) return null;
+
+        AssetFileDescriptor afd;
+        try {
+            afd = getAssets().openFd(assetPath);
+        } catch (IOException e) {
+            return null; // يترك للمسار الافتراضي
+        }
+        long length = afd.getLength();
+        long start = 0;
+        long end = length - 1;
+        int status = 200;
+        String reason = "OK";
+        String range = header(request, "Range");
+        if (range != null && range.startsWith("bytes=") && length > 0) {
+            try {
+                String spec = range.substring(6).split(",")[0].trim();
+                int dash = spec.indexOf('-');
+                long s = dash > 0 ? Long.parseLong(spec.substring(0, dash)) : 0L;
+                long e2 = (dash >= 0 && dash < spec.length() - 1)
+                        ? Long.parseLong(spec.substring(dash + 1)) : length - 1;
+                if (s <= e2 && s < length) {
+                    start = s;
+                    end = Math.min(e2, length - 1);
+                    status = 206;
+                    reason = "Partial Content";
+                }
+            } catch (Exception ignored) { }
+        }
+        try {
+            // createInputStream يبدأ من بداية الأصل داخل الحزمة؛ نتخطى حتى نقطة البداية المطلوبة
+            InputStream in = afd.createInputStream();
+            long skipped = 0;
+            while (skipped < start) {
+                long n = in.skip(start - skipped);
+                if (n <= 0) break;
+                skipped += n;
+            }
+            long contentLength = end - start + 1;
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Accept-Ranges", "bytes");
+            headers.put("Content-Length", String.valueOf(contentLength));
+            if (status == 206) {
+                headers.put("Content-Range", "bytes " + start + "-" + end + "/" + length);
+            }
+            return new WebResourceResponse(mime, null, status, reason, headers,
+                    new LimitedInputStream(in, contentLength));
+        } catch (IOException e) {
+            try { afd.close(); } catch (IOException ignored) { }
+            return null;
+        }
+    }
+
+    private static String header(WebResourceRequest request, String name) {
+        Map<String, String> h = request.getRequestHeaders();
+        if (h == null) return null;
+        String v = h.get(name);
+        if (v == null) v = h.get(name.toLowerCase(Locale.ROOT));
+        return v;
+    }
+
+    private static String mediaMime(String assetPath) {
+        String p = assetPath.toLowerCase(Locale.ROOT);
+        if (p.endsWith(".mp3")) return "audio/mpeg";
+        if (p.endsWith(".m4a")) return "audio/mp4";
+        if (p.endsWith(".aac")) return "audio/aac";
+        if (p.endsWith(".wav")) return "audio/wav";
+        if (p.endsWith(".ogg")) return "audio/ogg";
+        if (p.endsWith(".mp4")) return "video/mp4";
+        if (p.endsWith(".webm")) return "video/webm";
+        if (p.endsWith(".3gp")) return "video/3gpp";
+        return null;
+    }
+
+    /** يقرأ حتى عدد محدد من البايتات ثم يتوقف (لخدمة نطاقات Range بدقة). */
+    static class LimitedInputStream extends InputStream {
+        private final InputStream in;
+        private long remaining;
+        LimitedInputStream(InputStream in, long limit) { this.in = in; this.remaining = limit; }
+        @Override public int read() throws IOException {
+            if (remaining <= 0) return -1;
+            int b = in.read();
+            if (b != -1) remaining--;
+            return b;
+        }
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            if (remaining <= 0) return -1;
+            int n = in.read(b, off, (int) Math.min(len, remaining));
+            if (n > 0) remaining -= n;
+            return n;
+        }
+        @Override public long skip(long n) throws IOException {
+            long skipped = in.skip(Math.min(n, remaining));
+            remaining -= skipped;
+            return skipped;
+        }
+        @Override public void close() throws IOException { in.close(); }
     }
 
     // يطلب الإذن من نافذة أندرويد الرسمية (مش من Google ولا Firebase ولا المتصفح)
@@ -165,15 +271,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    private android.widget.ProgressBar spinner;
-    private final long splashStart = System.currentTimeMillis();
-
-    private void hideSplash() {
-        if (splash == null || splash.getVisibility() != View.VISIBLE) return;
-        if (spinner != null) spinner.setVisibility(View.GONE);
-        splash.animate().alpha(0f).setDuration(300).withEndAction(() -> splash.setVisibility(View.GONE)).start();
-    }
-
     // زر الرجوع: الصفحة تقفل اللي فوق الأول، لو مش هتعمل حاجة الأندرويد يرجع في التاريخ، وفي الآخر يخرج
     @Override
     public void onBackPressed() {
@@ -198,18 +295,19 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         webView.onPause();
-        bridge.stopCompass();
+        if (bridge != null) bridge.pauseCompass();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         webView.onResume();
+        if (bridge != null) bridge.resumeCompass();
+        if (updater != null) updater.onResume();
     }
 
     @Override
     protected void onDestroy() {
-        handler.removeCallbacksAndMessages(null);
         if (webView != null) webView.destroy();
         super.onDestroy();
     }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- أندرويد 12+: شاشة بداية النظام بدون أيقونة إطلاقًا وبخلفية بلون التطبيق،
+         فيندمج أول إطار مع واجهة التطبيق ولا تظهر أيقونة على شاشة فاضية. -->
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#031912</item>
+        <item name="android:windowFullscreen">false</item>
+        <item name="android:statusBarColor">#031912</item>
+        <item name="android:navigationBarColor">#031912</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowSplashScreenBackground">#031912</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+    </style>
+</resources>

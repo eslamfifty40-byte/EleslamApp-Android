@@ -224,3 +224,21 @@
   }, 300);
 })();
 
+(function () {
+  if (!window.islamIsNative) return;
+  // داخل التطبيق لا نستخدم Service Worker إطلاقًا: إلغاء أي تسجيل قديم ومسح كاشاته
+  // حتى لا تظهر صفحات قديمة بعد تحديث التطبيق (المحتوى كله محلي داخل الـ APK).
+  try {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function (regs) {
+        regs.forEach(function (r) { r.unregister(); });
+      }).catch(function () {});
+    }
+    if (window.caches && caches.keys) {
+      caches.keys().then(function (keys) {
+        keys.forEach(function (k) { caches.delete(k); });
+      }).catch(function () {});
+    }
+  } catch (e) {}
+})();
+

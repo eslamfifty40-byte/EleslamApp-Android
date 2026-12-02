@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- ملف تحديث التطبيق الذي يتم تنزيله داخل التطبيق -->
+    <cache-path name="updates" path="update/" />
+    <files-path name="files" path="." />
+</paths>
