@@ -82,6 +82,8 @@ public class MainActivity extends Activity {
                 // ملفات الوسائط المحلية (صوت/فيديو) تُخدَم هنا مباشرة مع دعم Range،
                 // لأن مشغّل الوسائط في المتصفح يحتاج ردود 206 Partial Content للتشغيل
                 // والتقديم والتأخير — وغيابها كان سبب خطأ «تعذر تحميل الملف الصوتي».
+                WebResourceResponse local = serveDownloadedReciter(request);
+                if (local != null) return local;
                 WebResourceResponse media = serveLocalMedia(request);
                 if (media != null) return media;
                 return loader.shouldInterceptRequest(request.getUrl());
@@ -226,6 +228,69 @@ public class MainActivity extends Activity {
                     new LimitedInputStream(in, contentLength));
         } catch (IOException e) {
             try { afd.close(); } catch (IOException ignored) { }
+            return null;
+        }
+    }
+
+    // ---------- خدمة تلاوات القراء المنزّلة (مساحة التطبيق الخاصة) مع دعم Range ----------
+    // المسار: /local/reciters/<key>/<NNN>.mp3 — الملفات خارج الحزمة فلا يخدمها مسار الأصول.
+    private WebResourceResponse serveDownloadedReciter(WebResourceRequest request) {
+        Uri uri = request.getUrl();
+        if (!APP_HOST.equals(uri.getHost())) return null;
+        String path = uri.getPath();
+        if (path == null || !path.startsWith("/local/reciters/")) return null;
+        String rest = path.substring("/local/reciters/".length());
+        String[] parts = rest.split("/");
+        if (parts.length != 2) return null;
+        String key = ReciterDownloadManager.sanitizeKey(parts[0]);
+        String fileName = parts[1];
+        if (!fileName.matches("\\d{3}\\.mp3")) return null;
+        java.io.File file = new java.io.File(new java.io.File(ReciterDownloadManager.root(this), key), fileName);
+        try {
+            String rootCanon = ReciterDownloadManager.root(this).getCanonicalPath();
+            if (!file.getCanonicalPath().startsWith(rootCanon) || !file.exists()) return null;
+        } catch (IOException e) {
+            return null;
+        }
+        long length = file.length();
+        long start = 0;
+        long end = length - 1;
+        int status = 200;
+        String reason = "OK";
+        String range = header(request, "Range");
+        if (range != null && range.startsWith("bytes=") && length > 0) {
+            try {
+                String spec = range.substring(6).split(",")[0].trim();
+                int dash = spec.indexOf('-');
+                long s = dash > 0 ? Long.parseLong(spec.substring(0, dash)) : 0L;
+                long e2 = (dash >= 0 && dash < spec.length() - 1)
+                        ? Long.parseLong(spec.substring(dash + 1)) : length - 1;
+                if (s <= e2 && s < length) {
+                    start = s;
+                    end = Math.min(e2, length - 1);
+                    status = 206;
+                    reason = "Partial Content";
+                }
+            } catch (Exception ignored) { }
+        }
+        try {
+            java.io.FileInputStream in = new java.io.FileInputStream(file);
+            long skipped = 0;
+            while (skipped < start) {
+                long n = in.skip(start - skipped);
+                if (n <= 0) break;
+                skipped += n;
+            }
+            long contentLength = end - start + 1;
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Accept-Ranges", "bytes");
+            headers.put("Content-Length", String.valueOf(contentLength));
+            if (status == 206) {
+                headers.put("Content-Range", "bytes " + start + "-" + end + "/" + length);
+            }
+            return new WebResourceResponse("audio/mpeg", null, status, reason, headers,
+                    new LimitedInputStream(in, contentLength));
+        } catch (IOException e) {
             return null;
         }
     }

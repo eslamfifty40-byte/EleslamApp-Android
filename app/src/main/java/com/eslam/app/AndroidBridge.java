@@ -285,6 +285,110 @@ public class AndroidBridge implements SensorEventListener {
 
     static final String ALARM_PREFS = "eslam_alarms";
 
+    // ---------- اختيارات الأذان الصوتي (تُزامَن من الواجهة لتعمل عند إغلاق التطبيق) ----------
+    // الواجهة تخزّن اختيار المستخدم في IndexedDB الذي لا تستطيع الشيفرة الأصلية قراءته،
+    // لذلك تُمرَّر الاختيارات هنا وتُحفظ في تفضيلات أصلية يقرأها مستقبِل المنبّه مباشرة.
+
+    static final String ADHAN_PREFS = "eslam_adhan";
+    // الحد الأقصى لملف أذان خاص يُنسخ من الواجهة (بصيغة Base64) إلى ملفات التطبيق
+    private static final int MAX_CUSTOM_ADHAN_BYTES = 10 * 1024 * 1024;
+
+    private android.content.SharedPreferences adhanPrefs() {
+        return activity.getSharedPreferences(ADHAN_PREFS, Context.MODE_PRIVATE);
+    }
+
+    @JavascriptInterface
+    public void setAdhanEnabled(String prayer, boolean enabled) {
+        adhanPrefs().edit().putBoolean("enabled_" + prayer, enabled).apply();
+    }
+
+    @JavascriptInterface
+    public void setAdhanBuiltin(String prayer, String assetPath, String name) {
+        adhanPrefs().edit()
+                .putString("file_" + prayer, "asset:" + assetPath)
+                .putString("name_" + prayer, name == null ? "" : name)
+                .apply();
+    }
+
+    // ملف أذان خاص رفعه المستخدم: يُفكّ ترميزه ويُحفظ داخل ملفات التطبيق الخاصة
+    @JavascriptInterface
+    public boolean setAdhanCustom(String prayer, String name, String base64) {
+        try {
+            if (base64 == null || base64.length() > (MAX_CUSTOM_ADHAN_BYTES * 4 / 3 + 1024)) return false;
+            byte[] data = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+            if (data.length == 0 || data.length > MAX_CUSTOM_ADHAN_BYTES) return false;
+            java.io.File out = new java.io.File(activity.getFilesDir(), "adhan_custom_" + prayer + ".mp3");
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
+            fos.write(data);
+            fos.close();
+            adhanPrefs().edit()
+                    .putString("file_" + prayer, "file:" + out.getAbsolutePath())
+                    .putString("name_" + prayer, name == null ? "" : name)
+                    .apply();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public void clearAdhan(String prayer) {
+        adhanPrefs().edit().remove("file_" + prayer).remove("name_" + prayer).apply();
+        try {
+            java.io.File f = new java.io.File(activity.getFilesDir(), "adhan_custom_" + prayer + ".mp3");
+            if (f.exists()) f.delete();
+        } catch (Exception ignored) { }
+    }
+
+    @JavascriptInterface
+    public boolean isAdhanPlaying() { return AdhanService.isAdhanPlaying(); }
+
+    @JavascriptInterface
+    public void stopAdhan() { AdhanService.stopAll(activity); }
+
+    static boolean adhanEnabledFor(Context ctx, String prayer) {
+        return ctx.getSharedPreferences(ADHAN_PREFS, Context.MODE_PRIVATE)
+                .getBoolean("enabled_" + prayer, true);
+    }
+
+    static String adhanFileFor(Context ctx, String prayer) {
+        return ctx.getSharedPreferences(ADHAN_PREFS, Context.MODE_PRIVATE)
+                .getString("file_" + prayer, null);
+    }
+
+    static String adhanNameFor(Context ctx, String prayer) {
+        return ctx.getSharedPreferences(ADHAN_PREFS, Context.MODE_PRIVATE)
+                .getString("name_" + prayer, "");
+    }
+
+    // ---------- تنزيل تلاوات القراء للاستماع دون إنترنت (مساحة التطبيق الخاصة) ----------
+
+    @JavascriptInterface
+    public void startReciterDownload(String key, String baseUrl, String name, String surahListCsv) {
+        if (key == null || baseUrl == null) return;
+        ReciterDownloadManager.start(activity, key, baseUrl, name, surahListCsv);
+    }
+
+    @JavascriptInterface
+    public void cancelReciterDownload(String key) {
+        if (key != null) ReciterDownloadManager.cancel(key);
+    }
+
+    @JavascriptInterface
+    public void deleteReciterDownload(String key) {
+        if (key != null) ReciterDownloadManager.delete(activity, key);
+    }
+
+    @JavascriptInterface
+    public String getReciterDownloadState(String key) {
+        return key == null ? "{}" : ReciterDownloadManager.stateJson(activity, key);
+    }
+
+    @JavascriptInterface
+    public String getDownloadedReciters() {
+        return ReciterDownloadManager.downloadedJson(activity);
+    }
+
     // ---------- إذن المنبّهات الدقيقة واستثناء البطارية (أندرويد 12+) ----------
 
     @JavascriptInterface

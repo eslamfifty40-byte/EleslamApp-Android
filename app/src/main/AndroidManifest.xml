@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- لتشغيل صوت الأذان كاملًا والتطبيق مغلق (خدمة مقدمة) مع إبقاء الجهاز مستيقظًا أثناء الأذان -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- لتثبيت تحديثات التطبيق التي تُنزَّل من داخل التطبيق نفسه -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -36,6 +40,15 @@
         </activity>
 
         <receiver android:name=".PrayerReceiver" android:exported="false" />
+
+        <!-- تشغيل صوت الأذان عند دخول وقت الصلاة حتى لو التطبيق مغلق -->
+        <service
+            android:name=".AdhanService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- زر «إيقاف الأذان» في إشعار التشغيل -->
+        <receiver android:name=".AdhanControlReceiver" android:exported="false" />
 
         <!-- إعادة جدولة تنبيهات الصلاة والورد بعد إعادة تشغيل الهاتف أو تحديث التطبيق -->
         <receiver android:name=".BootReceiver" android:exported="true">

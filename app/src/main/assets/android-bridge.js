@@ -50,6 +50,110 @@
     if (p.length < 2 || isNaN(p[0]) || isNaN(p[1])) return;
     N.schedulePrayer(300, p[0], p[1], 'أذكاري', 'حان وقت وردك اليومي من الأذكار.');
   };
+  // تنبيهات ما قبل الصلاة (200–204): تُعاد جدولتها مع كل تحديث للمواقيت وكل تغيير
+  // لمدة التنبيه (10 أو 15 دقيقة) ما دامت التنبيهات مفعّلة — حتى لا تثبت على مواقيت يوم التفعيل
+  window.islamSchedulePreAlerts = function () {
+    try {
+      if (localStorage.getItem('prayer-alerts-enabled') !== 'true') return;
+      const raw = window.__islamPrayerRaw; if (!raw) return;
+      const off = Number(localStorage.getItem('prayer-reminder-minutes') || 10);
+      ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'].forEach(function (k, i) {
+        const v = raw[k]; if (!v) return;
+        const hm = String(v).slice(0, 5).split(':').map(Number);
+        if (hm.length < 2 || isNaN(hm[0]) || isNaN(hm[1])) return;
+        let t = hm[0] * 60 + hm[1] - off; if (t < 0) t += 1440;
+        window.islamSchedulePrayer(200 + i,
+          String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'), k);
+      });
+    } catch (e) {}
+  };
+  // مزامنة اختيارات الأذان من IndexedDB (الواجهة) إلى التخزين الأصلي، حتى يستطيع
+  // مستقبِل المنبّه تشغيل الصوت المختار لكل صلاة والتطبيق مغلق تمامًا
+  function adhanDefaultBuiltin(prayerId) {
+    return prayerId === 'fajr'
+      ? { file: 'audio/adhan_fajr_mishary.mp3', name: 'أذان الفجر — مشاري راشد العفاسي' }
+      : { file: 'audio/adhan_mishary.mp3', name: 'أذان الشيخ مشاري راشد العفاسي' };
+  }
+  window.islamSyncAdhan = function () {
+    try {
+      if (typeof adhanDBAction !== 'function' || typeof ADHAN_PRAYERS === 'undefined') return;
+      ADHAN_PRAYERS.forEach(function (p) {
+        try { N.setAdhanEnabled(p.id, localStorage.getItem('adhan-enabled-' + p.id) !== 'false'); } catch (e) {}
+        adhanDBAction('get', p.id).then(function (rec) {
+          try {
+            if (!rec) { N.clearAdhan(p.id); return; }
+            if (rec.builtinFile) { N.setAdhanBuiltin(p.id, rec.builtinFile, rec.name || ''); return; }
+            if (rec.blob) {
+              // ملف خاص صغير: ننسخه إلى ملفات التطبيق. الكبير جدًا: نتراجع عند إغلاق
+              // التطبيق للأذان الافتراضي (يبقى الملف الخاص يعمل من داخل التطبيق)
+              if (rec.blob.size <= 10 * 1024 * 1024) {
+                const reader = new FileReader();
+                reader.onload = function () {
+                  const b64 = String(reader.result || '').split(',')[1] || '';
+                  let ok = false;
+                  try { ok = b64 ? N.setAdhanCustom(p.id, rec.name || '', b64) : false; } catch (e) {}
+                  if (!ok) { const d = adhanDefaultBuiltin(p.id); N.setAdhanBuiltin(p.id, d.file, d.name); }
+                };
+                reader.onerror = function () { const d = adhanDefaultBuiltin(p.id); try { N.setAdhanBuiltin(p.id, d.file, d.name); } catch (e) {} };
+                reader.readAsDataURL(rec.blob);
+              } else {
+                const d = adhanDefaultBuiltin(p.id);
+                N.setAdhanBuiltin(p.id, d.file, d.name);
+              }
+            }
+          } catch (e) {}
+        }).catch(function () {});
+      });
+    } catch (e) {}
+  };
+  // التلاوات المحلية أولًا: (١) تلاوة الحصري (حفص، مرتل) محفوظة كاملة داخل الحزمة،
+  // (٢) أي قارئ/رواية نزّلها المستخدم تُخدَم من مساحة التطبيق الخاصة.
+  // أي رابط لخادم أصلي معروف يُستبدل بالملف المحلي عند إسناده لأي مشغّل —
+  // هذا يغطي كل مشغّلات السور في الصفحة مهما تعددت نسخها.
+  window.__reciterKeyForBase = function (base) {
+    const s = String(base || '');
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return 'k_' + h.toString(36) + '_' + s.length;
+  };
+  (function () {
+    const HUSR = /^https?:\/\/server13\.mp3quran\.net\/husr\/(\d{3})\.mp3(?:[?#].*)?$/i;
+    const bases = {}; // بادئة رابط الخادم -> بادئة الرابط المحلي
+    window.__registerLocalReciter = function (remoteBase, localBase) {
+      if (!remoteBase || !localBase) return;
+      bases[String(remoteBase)] = String(localBase);
+    };
+    window.__refreshLocalReciters = function () {
+      try {
+        const list = JSON.parse(N.getDownloadedReciters() || '[]');
+        list.forEach(function (r) {
+          if (r && r.base && r.key) {
+            window.__registerLocalReciter(r.base,
+              'https://appassets.androidplatform.net/local/reciters/' + r.key + '/');
+          }
+        });
+      } catch (e) {}
+    };
+    window.__refreshLocalReciters();
+    const proto = window.HTMLMediaElement && HTMLMediaElement.prototype;
+    if (!proto) return;
+    const desc = Object.getOwnPropertyDescriptor(proto, 'src');
+    if (!desc || !desc.set || !desc.configurable) return;
+    Object.defineProperty(proto, 'src', {
+      configurable: true,
+      enumerable: desc.enumerable,
+      get: desc.get,
+      set: function (v) {
+        const s = String(v || '');
+        const m = HUSR.exec(s);
+        if (m) { desc.set.call(this, new URL('audio/husary/' + m[1] + '.mp3', document.baseURI).href); return; }
+        for (const b in bases) {
+          if (s.indexOf(b) === 0) { desc.set.call(this, bases[b] + s.slice(b.length)); return; }
+        }
+        desc.set.call(this, v);
+      }
+    });
+  })();
   // عند تفعيل التنبيهات: طلب إذن المنبّهات الدقيقة واستثناء البطارية مرة واحدة فقط
   window.islamEnsureReliableAlarms = function () {
     try {
@@ -234,6 +338,9 @@
 
   function boot() { addSettings(); introFix(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+  // مزامنة اختيارات الأذان للتشغيل الأصلي بعد اكتمال تحميل سكربتات الصفحة (محاولتان آمنتان)
+  setTimeout(function () { try { window.islamSyncAdhan(); } catch (e) {} }, 2500);
+  setTimeout(function () { try { window.islamSyncAdhan(); } catch (e) {} }, 9000);
 })();
 (function () {
   if (!window.islamIsNative) return;

@@ -1206,7 +1206,19 @@ document.addEventListener('DOMContentLoaded',()=>{if(!document.getElementById('m
 <div class="qp-search-wrap mb-3"><i class="fa-solid fa-magnifying-glass text-amber-300"></i><input id="quranReciterCardSearch" type="search" placeholder="ابحث باسم الشيخ..." autocomplete="off" aria-label="البحث عن شيخ"></div>
 <div class="qp-filter-pills" id="quranReciterFilters" aria-label="تصنيف القراء"><button type="button" class="active" data-filter="egypt">قراء مصر</button><button type="button" data-filter="saudi">قراء السعودية</button><button type="button" data-filter="all">قراء آخرون</button></div>
 <div id="quranReciterCards" class="qp-reciter-grid" aria-live="polite"></div>
-<p class="text-xs text-amber-100/80 mt-3">يحتاج تشغيل التلاوات إلى اتصال بالإنترنت. صور القراء مرفقة بالملف وتظهر بجوار أسماء القراء.</p>
+<p class="text-xs text-amber-100/80 mt-3">تلاوة الشيخ الحصري وأي قارئ تُنزّله من اللوحة التالية تعمل دون إنترنت؛ بقية التلاوات تحتاج اتصالًا. صور القراء مرفقة بالملف وتظهر بجوار أسماء القراء.</p>
+<div id="reciterDownloadPanel" class="mt-4 rounded-xl border border-amber-300/40 bg-[#0b3027] p-3">
+<div class="font-bold text-amber-200 mb-1">📥 تنزيل القارئ للاستماع دون إنترنت</div>
+<p id="rdlName" class="text-sm text-slate-200">القارئ المختار حاليًا: —</p>
+<p id="rdlStatus" class="text-sm text-amber-100 mt-1" aria-live="polite"></p>
+<div id="rdlBarWrap" class="w-full bg-black/30 rounded-full h-3 mt-2 hidden"><div id="rdlBar" class="bg-amber-400 h-3 rounded-full" style="width:0%"></div></div>
+<div class="flex gap-2 mt-3">
+<button id="rdlStart" type="button" class="flex-1 rounded-xl bg-islamic-600 px-4 py-3 font-bold text-white">⬇ تنزيل كل السور</button>
+<button id="rdlCancel" type="button" class="hidden flex-1 rounded-xl bg-[#7a4a12] px-4 py-3 font-bold text-white">إيقاف التنزيل</button>
+<button id="rdlDelete" type="button" class="hidden flex-1 rounded-xl border border-red-300/50 text-red-200 px-4 py-3 font-bold">حذف التنزيل</button>
+</div>
+<p class="text-xs text-slate-300 mt-2">يُنزَّل مرة واحدة وأنت متصل بالإنترنت، ويُحفظ داخل مساحة التطبيق الخاصة (لا يظهر في مجلد التنزيلات) ويبقى بعد تحديث التطبيق. لو انقطع التنزيل يُستكمل من حيث توقف. الشيخ الحصري محفوظ أصلًا داخل التطبيق.</p>
+</div>
 </div>
 <div class="qp-hidden-controls" aria-hidden="true">
 <label>اختيار السورة<select id="surahSelect" onchange="loadSurah();updateReciterProfile()"><option>جاري تحميل السور...</option></select></label>
@@ -1889,6 +1901,15 @@ let quranSearchTypingTimer=null;
 const quranSearchInput=document.getElementById('searchInput');
 if(quranSearchInput){quranSearchInput.addEventListener('input',()=>{clearTimeout(quranSearchTypingTimer);quranSearchTypingTimer=setTimeout(()=>{if(quranSearchInput.value.trim())searchQuran();else document.getElementById('searchResults').replaceChildren();},350);});}
 let tafsirRequestId=0;
+// خريطة التفسير الميسّر المحلية (6,236 آية) تُحمَّل مرة واحدة وتُحفظ في الذاكرة
+let __tafsirLocalPromise=null;
+function loadLocalTafsir(){
+ if(!__tafsirLocalPromise){
+  __tafsirLocalPromise=fetch('tafsir-muyassar.json').then(r=>{if(!r.ok)throw new Error('local tafsir missing');return r.json();})
+   .catch(e=>{__tafsirLocalPromise=null;throw e;});
+ }
+ return __tafsirLocalPromise;
+}
 async function showAyahTafsir(surahNo,ayahNo,ayahText){
  const requestId=++tafsirRequestId;
  let modal=document.getElementById('ayahTafsirModal');
@@ -1897,7 +1918,7 @@ async function showAyahTafsir(surahNo,ayahNo,ayahText){
   modal.id='ayahTafsirModal';
   modal.className='fixed inset-0 z-[120] flex items-center justify-center bg-black/80 p-4';
   modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-labelledby','ayahTafsirHeading');
-  modal.innerHTML='<div dir="rtl" class="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-amber-300/50 bg-[#0b3027] p-5 text-white shadow-2xl"><div class="flex items-center justify-between gap-3"><h2 id="ayahTafsirHeading" class="text-xl font-extrabold text-amber-200">تفسير الآية</h2><button id="closeAyahTafsir" type="button" aria-label="إغلاق التفسير" class="rounded-xl bg-amber-500 px-4 py-2 font-bold text-black">✕</button></div><p id="ayahTafsirVerse" class="quran-text mt-4 text-2xl leading-loose text-amber-100"></p><div id="ayahAudioActionButtons" class="mt-3 grid grid-cols-3 gap-2"><button id="pauseAyahAudio" type="button" class="min-h-[44px] rounded-xl border border-amber-300/50 bg-[#124b3b] px-2 py-2 text-sm font-extrabold text-amber-100">Ⅱ إيقاف مؤقت</button><button id="resumeAyahAudio" type="button" class="min-h-[44px] rounded-xl border border-amber-300/50 bg-[#176047] px-2 py-2 text-sm font-extrabold text-amber-100">▶ استكمال</button><button id="replayAyahAudio" type="button" class="min-h-[44px] rounded-xl bg-amber-400 px-2 py-2 text-sm font-extrabold text-black">↻ إعادة</button></div><div class="mt-4 rounded-xl border border-amber-300/20 bg-black/15 p-4"><div class="mb-2 font-bold text-amber-200">التفسير الميسّر</div><p id="ayahTafsirText" class="whitespace-pre-wrap text-base leading-8"></p></div><div class="mt-4 flex items-center justify-between gap-3"><p class="text-xs text-slate-300">مصدر التفسير: التفسير الميسّر · يلزم اتصال بالإنترنت</p><button id="retryAyahTafsir" type="button" class="hidden rounded-lg border border-amber-300/40 px-3 py-2 text-sm">إعادة المحاولة</button></div></div>';
+  modal.innerHTML='<div dir="rtl" class="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-amber-300/50 bg-[#0b3027] p-5 text-white shadow-2xl"><div class="flex items-center justify-between gap-3"><h2 id="ayahTafsirHeading" class="text-xl font-extrabold text-amber-200">تفسير الآية</h2><button id="closeAyahTafsir" type="button" aria-label="إغلاق التفسير" class="rounded-xl bg-amber-500 px-4 py-2 font-bold text-black">✕</button></div><p id="ayahTafsirVerse" class="quran-text mt-4 text-2xl leading-loose text-amber-100"></p><div id="ayahAudioActionButtons" class="mt-3 grid grid-cols-3 gap-2"><button id="pauseAyahAudio" type="button" class="min-h-[44px] rounded-xl border border-amber-300/50 bg-[#124b3b] px-2 py-2 text-sm font-extrabold text-amber-100">Ⅱ إيقاف مؤقت</button><button id="resumeAyahAudio" type="button" class="min-h-[44px] rounded-xl border border-amber-300/50 bg-[#176047] px-2 py-2 text-sm font-extrabold text-amber-100">▶ استكمال</button><button id="replayAyahAudio" type="button" class="min-h-[44px] rounded-xl bg-amber-400 px-2 py-2 text-sm font-extrabold text-black">↻ إعادة</button></div><div class="mt-4 rounded-xl border border-amber-300/20 bg-black/15 p-4"><div class="mb-2 font-bold text-amber-200">التفسير الميسّر</div><p id="ayahTafsirText" class="whitespace-pre-wrap text-base leading-8"></p></div><div class="mt-4 flex items-center justify-between gap-3"><p class="text-xs text-slate-300">مصدر التفسير: التفسير الميسّر · محفوظ داخل التطبيق ويعمل دون إنترنت</p><button id="retryAyahTafsir" type="button" class="hidden rounded-lg border border-amber-300/40 px-3 py-2 text-sm">إعادة المحاولة</button></div></div>';
   document.body.append(modal);
   modal.addEventListener('click',e=>{if(e.target===modal)modal.classList.add('hidden')});
   document.getElementById('closeAyahTafsir').onclick=()=>modal.classList.add('hidden');
@@ -1940,6 +1961,15 @@ async function showAyahTafsir(surahNo,ayahNo,ayahText){
  document.getElementById('ayahTafsirVerse').textContent=ayahText||'';
  document.getElementById('ayahTafsirText').textContent='جارٍ تحميل التفسير...';
  const retry=document.getElementById('retryAyahTafsir');retry.classList.add('hidden');
+ // التفسير الميسّر محفوظ كاملًا داخل التطبيق: نقرأه محليًا أولًا، والشبكة احتياط فقط
+ try{
+  const localMap=await loadLocalTafsir().catch(()=>null);
+  const localText=localMap&&localMap[Number(surahNo)+':'+Number(ayahNo)];
+  if(localText){
+   if(requestId===tafsirRequestId && !modal.classList.contains('hidden'))document.getElementById('ayahTafsirText').textContent=localText;
+   return;
+  }
+ }catch(e){}
  try{
   const response=await fetch(`https://api.alquran.cloud/v1/ayah/${Number(surahNo)}:${Number(ayahNo)}/ar.muyassar`);
   if(!response.ok)throw new Error('network');
@@ -2266,7 +2296,7 @@ async function fetchPrayerTimes(){
   if($('worldLocationStatus')) $('worldLocationStatus').textContent='المدينة المعتمدة: '+location.name+' — يتم حساب المواقيت حسب إحداثياتها.';
   const t=islamComputePrayerTimes(location.lat,location.lon,date);
   window.__islamPrayerRaw={Fajr:t.Fajr,Dhuhr:t.Dhuhr,Asr:t.Asr,Maghrib:t.Maghrib,Isha:t.Isha}; window.__islamPrayerDate=new Date().toLocaleDateString('en-CA');
-  if(window.islamIsNative){[['الفجر',t.Fajr],['الظهر',t.Dhuhr],['العصر',t.Asr],['المغرب',t.Maghrib],['العشاء',t.Isha]].forEach(([n,v],i)=>islamSchedulePrayer(100+i,String(v).slice(0,5),n));try{if(window.islamScheduleWird&&localStorage.getItem('myazkar-notify-enabled')==='true')islamScheduleWird(localStorage.getItem('myazkar-notify-time')||'09:00');}catch(e){}}
+  if(window.islamIsNative){[['الفجر',t.Fajr],['الظهر',t.Dhuhr],['العصر',t.Asr],['المغرب',t.Maghrib],['العشاء',t.Isha]].forEach(([n,v],i)=>islamSchedulePrayer(100+i,String(v).slice(0,5),n));try{if(window.islamScheduleWird&&localStorage.getItem('myazkar-notify-enabled')==='true')islamScheduleWird(localStorage.getItem('myazkar-notify-time')||'09:00');}catch(e){}try{if(window.islamSchedulePreAlerts)islamSchedulePreAlerts();}catch(e){}}
   const entries=[['الفجر',t.Fajr],['الشروق',t.Sunrise],['الظهر',t.Dhuhr],['العصر',t.Asr],['المغرب',t.Maghrib],['العشاء',t.Isha]];
   $('prayerTimesGrid').innerHTML='';entries.forEach(([n,v])=>{const d=document.createElement('div');d.className='bg-islamic-800 p-4 rounded-xl';const h=document.createElement('h3');h.className='text-islamic-gold font-bold';h.textContent=n;const p=document.createElement('p');p.className='text-xl';p.textContent=formatPrayerTime(v);d.append(h,p);$('prayerTimesGrid').append(d)});
   try{const hj=new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(date);$('hijriDateDisplay').textContent='التاريخ الهجري: '+hj+' هـ';}catch(e){$('hijriDateDisplay').textContent='';}
@@ -2376,7 +2406,7 @@ function renderAdhanSettings(){
   const head=document.createElement('div');head.className='flex flex-wrap items-center justify-between gap-3';
   const title=document.createElement('h3');title.className='font-bold text-islamic-gold text-lg';title.textContent='أذان '+prayer.name;
   const toggleWrap=document.createElement('label');toggleWrap.className='flex items-center gap-2 text-sm';
-  const toggle=document.createElement('input');toggle.type='checkbox';toggle.id='adhan-enabled-'+prayer.id;toggle.checked=localStorage.getItem('adhan-enabled-'+prayer.id)!=='false';toggle.className='accent-emerald-500';toggle.addEventListener('change',()=>localStorage.setItem('adhan-enabled-'+prayer.id,String(toggle.checked)));
+  const toggle=document.createElement('input');toggle.type='checkbox';toggle.id='adhan-enabled-'+prayer.id;toggle.checked=localStorage.getItem('adhan-enabled-'+prayer.id)!=='false';toggle.className='accent-emerald-500';toggle.addEventListener('change',()=>{localStorage.setItem('adhan-enabled-'+prayer.id,String(toggle.checked));try{if(window.islamSyncAdhan)islamSyncAdhan();}catch(e){}});
   toggleWrap.append(toggle,document.createTextNode('تفعيل الأذان'));head.append(title,toggleWrap);
   const hint=document.createElement('p');hint.className='text-xs text-slate-300 mt-2';hint.textContent=prayer.id==='fajr'?'أذان الفجر — مشاري راشد العفاسي، مع إمكانية إضافة ملفك الخاص.':'اختر واحدًا من الأذانات الثلاثة، استمع إليه أولًا، ثم اضغط «استخدم هذا الأذان».';
   const pickerWrap=document.createElement('div');pickerWrap.className='mt-3 rounded-lg border border-islamic-700 bg-islamic-900 p-3';
@@ -2396,10 +2426,10 @@ function renderAdhanSettings(){
   const uploadTitle=document.createElement('p');uploadTitle.className='text-sm text-islamic-gold font-bold mb-2';uploadTitle.textContent='أو أضف أذانًا من ملفات موبايلك';
   const uploadBtn=document.createElement('label');uploadBtn.className='inline-flex items-center justify-center cursor-pointer bg-islamic-700 px-4 py-2 rounded-lg text-sm';uploadBtn.textContent='📁 اختيار ملف MP3';
   const file=document.createElement('input');file.type='file';file.accept='audio/mpeg,audio/mp3,audio/*';file.id='adhan-file-'+prayer.id;file.className='sr-only';uploadBtn.append(file);
-  file.addEventListener('change',async()=>{const f=file.files&&file.files[0];if(!f)return;if(!f.type.startsWith('audio/')&&!/\.(mp3|m4a|ogg|wav|aac)$/i.test(f.name)){setAdhanStatus('اختَر ملفًا صوتيًا مثل MP3.');file.value='';return;}try{await adhanDBAction('put',{id:prayer.id,name:f.name,type:f.type||'audio/mpeg',blob:f,savedAt:Date.now(),custom:true});picker.value='';current.textContent='✓ الأذان المحفوظ: '+f.name;setAdhanStatus('✓ تم حفظ أذان '+prayer.name+'. اضغط «استمع للأذان المحفوظ» للتأكد من الصوت.');savedCustomName[fakeKey(prayer.id)]=f.name;renderCustomPreviewButton(prayer.id,buttons);}catch(e){setAdhanStatus('تعذر حفظ الملف. جرّب ملفًا أصغر أو افتح المشروع عبر HTTPS.');}});
+  file.addEventListener('change',async()=>{const f=file.files&&file.files[0];if(!f)return;if(!f.type.startsWith('audio/')&&!/\.(mp3|m4a|ogg|wav|aac)$/i.test(f.name)){setAdhanStatus('اختَر ملفًا صوتيًا مثل MP3.');file.value='';return;}try{await adhanDBAction('put',{id:prayer.id,name:f.name,type:f.type||'audio/mpeg',blob:f,savedAt:Date.now(),custom:true});picker.value='';current.textContent='✓ الأذان المحفوظ: '+f.name;setAdhanStatus('✓ تم حفظ أذان '+prayer.name+'. اضغط «استمع للأذان المحفوظ» للتأكد من الصوت.');savedCustomName[fakeKey(prayer.id)]=f.name;renderCustomPreviewButton(prayer.id,buttons);try{if(window.islamSyncAdhan)islamSyncAdhan();}catch(e){}}catch(e){setAdhanStatus('تعذر حفظ الملف. جرّب ملفًا أصغر أو افتح المشروع عبر HTTPS.');}});
   const uploadHint=document.createElement('p');uploadHint.className='text-xs text-slate-400 mt-2';uploadHint.textContent='الملف يُحفظ على هذا الجهاز داخل هذا المتصفح.';
   const savedPreview=document.createElement('button');savedPreview.type='button';savedPreview.id='adhan-preview-saved-'+prayer.id;savedPreview.className='hidden bg-islamic-700 px-4 py-2 rounded-lg text-sm mt-2';savedPreview.textContent='▶ استمع للأذان المحفوظ';savedPreview.addEventListener('click',()=>previewAdhan(prayer.id));
-  const remove=document.createElement('button');remove.type='button';remove.className='border border-islamic-700 px-4 py-2 rounded-lg text-sm mt-2 mr-2';remove.textContent='حذف الأذان المختار';remove.addEventListener('click',async()=>{try{if(currentAdhanAudio){currentAdhanAudio.pause();currentAdhanAudio=null;}await adhanDBAction('delete',prayer.id);current.textContent='لم يتم حفظ أذان لهذه الصلاة بعد.';file.value='';picker.value='';savedPreview.classList.add('hidden');setAdhanStatus('تم حذف الأذان المحفوظ لصلاة '+prayer.name+'.');}catch(e){setAdhanStatus('تعذر حذف الأذان. افتح نفس المتصفح الذي حفظته فيه.');}});
+  const remove=document.createElement('button');remove.type='button';remove.className='border border-islamic-700 px-4 py-2 rounded-lg text-sm mt-2 mr-2';remove.textContent='حذف الأذان المختار';remove.addEventListener('click',async()=>{try{if(currentAdhanAudio){currentAdhanAudio.pause();currentAdhanAudio=null;}await adhanDBAction('delete',prayer.id);current.textContent='لم يتم حفظ أذان لهذه الصلاة بعد.';file.value='';picker.value='';savedPreview.classList.add('hidden');setAdhanStatus('تم حذف الأذان المحفوظ لصلاة '+prayer.name+'.');try{if(window.islamSyncAdhan)islamSyncAdhan();}catch(e){}}catch(e){setAdhanStatus('تعذر حذف الأذان. افتح نفس المتصفح الذي حفظته فيه.');}});
   uploadWrap.append(uploadTitle,uploadBtn,uploadHint,savedPreview,remove);card.append(head,hint,pickerWrap,current,uploadWrap);root.append(card);
   adhanDBAction('get',prayer.id).then(rec=>{if(!rec)return;current.textContent='✓ الأذان المحفوظ: '+rec.name;savedPreview.classList.remove('hidden');if(rec.builtinFile){picker.value=rec.builtinFile;}}).catch(()=>{});
  });
@@ -2409,7 +2439,7 @@ function fakeKey(id){return id;}
 function renderCustomPreviewButton(id,buttons){const b=document.getElementById('adhan-preview-saved-'+id);if(b)b.classList.remove('hidden');}
 function choiceMarkId(prayerId,item){return 'adhan-choice-'+prayerId+'-'+item.kind+'-'+(item.fajr?'fajr':item.file.split('/').pop().replace(/[^a-z0-9]/gi,''));}
 function clearAdhanMarks(prayerId){document.querySelectorAll(`[id^="adhan-choice-${prayerId}-"]`).forEach(el=>el.classList.add('hidden'));}
-async function selectBuiltinAdhan(prayer,item,choice){try{setAdhanStatus('جارٍ حفظ الأذان…');const response=await fetch(item.file);if(!response.ok)throw new Error('audio fetch failed');const blob=await response.blob();await adhanDBAction('put',{id:prayer.id,name:item.name,type:'audio/mpeg',blob,savedAt:Date.now(),builtin:true,builtinFile:item.file});const cur=$('adhan-current-'+prayer.id);if(cur)cur.textContent='✓ تم حفظ الأذان: '+item.name;const savedPreview=$('adhan-preview-saved-'+prayer.id);if(savedPreview)savedPreview.classList.remove('hidden');setAdhanStatus('✓ تم حفظ '+item.name+' لصلاة '+prayer.name+'. جرّب زر «استمع للأذان المحفوظ» للتأكد من تشغيله.');}catch(e){setAdhanStatus('تعذر حفظ الأذان المرفق. افتح المشروع عبر HTTPS أو من داخل التطبيق وتأكد من وجود ملفات الصوت في مجلد audio.');}}
+async function selectBuiltinAdhan(prayer,item,choice){try{setAdhanStatus('جارٍ حفظ الأذان…');const response=await fetch(item.file);if(!response.ok)throw new Error('audio fetch failed');const blob=await response.blob();await adhanDBAction('put',{id:prayer.id,name:item.name,type:'audio/mpeg',blob,savedAt:Date.now(),builtin:true,builtinFile:item.file});const cur=$('adhan-current-'+prayer.id);if(cur)cur.textContent='✓ تم حفظ الأذان: '+item.name;const savedPreview=$('adhan-preview-saved-'+prayer.id);if(savedPreview)savedPreview.classList.remove('hidden');setAdhanStatus('✓ تم حفظ '+item.name+' لصلاة '+prayer.name+'. جرّب زر «استمع للأذان المحفوظ» للتأكد من تشغيله.');try{if(window.islamSyncAdhan)islamSyncAdhan();}catch(e){}}catch(e){setAdhanStatus('تعذر حفظ الأذان المرفق. افتح المشروع عبر HTTPS أو من داخل التطبيق وتأكد من وجود ملفات الصوت في مجلد audio.');}}
 async function previewBuiltin(item){try{if(currentAdhanAudio){currentAdhanAudio.pause();currentAdhanAudio.src='';currentAdhanAudio=null;}currentAdhanAudio=new Audio(item.file);await currentAdhanAudio.play();setAdhanStatus('يتم الآن تجربة '+item.name+'.');currentAdhanAudio.onended=()=>{currentAdhanAudio=null;};}catch(e){setAdhanStatus('تعذر تشغيل التسجيل. جرّب فتح المشروع المنشور أو اختَر الصوت من داخل الإعدادات.');}}
 function setAdhanStatus(msg){const el=document.getElementById('adhanSettingsStatus');if(el)el.textContent=msg;}
 let currentAdhanAudio=null;
@@ -2600,6 +2630,32 @@ if (!window.islamIsNative && 'serviceWorker' in navigator && (location.protocol 
  function loadReciters(list){const previous=reciter.value;reciter.innerHTML='';list.filter(multipleReads).slice().sort((a,b)=>rank(a.name)-rank(b.name)||String(a.name).localeCompare(String(b.name),'ar')).forEach(r=>{reciter.add(new Option(r.name||'قارئ',String(r.id)));});if(!reciter.options.length){reciter.add(new Option('لا يوجد شيخ له روايتان لهذه السورة',''));riwaya.innerHTML='<option value="">لا توجد روايات متعددة لهذه السورة</option>';riwaya.disabled=true;status.textContent='لا يوجد قارئ لديه روايتان مختلفتان متاحتان للسورة المختارة. جرّب سورة أخرى.';return;}reciter.value=Array.from(reciter.options).some(o=>o.value===previous)?previous:reciter.options[0].value;fillRiwaya();}
  function fillRiwaya(){const id=reciter.value;const r=records.find(x=>String(x.id)===String(id));riwaya.innerHTML='';selectedMoshaf=null;if(!r||!multipleReads(r)){riwaya.disabled=true;riwaya.add(new Option('لا توجد روايتان مختلفتان لهذا الشيخ',''));return;}const ms=availableReads(r);ms.forEach((m,i)=>{const o=new Option(m.name||('رواية '+(i+1)),String(i));o.dataset.server=m.server;o.dataset.suras=m.surah_list||'';riwaya.add(o);});riwaya.disabled=!ms.length;if(ms.length){riwaya.selectedIndex=0;selectedMoshaf=ms[0];}status.textContent='تم عرض الروايات المختلفة المتاحة لهذا الشيخ والسورة فقط.';}
  fetch('https://mp3quran.net/api/v3/reciters?language=ar',{cache:'force-cache'}).then(r=>{if(!r.ok)throw Error('api');return r.json();}).then(j=>{records=j.reciters||[];loadReciters(records);}).catch(()=>{reciter.innerHTML='<option value="">تعذر تحميل أسماء القراء</option>';riwaya.innerHTML='<option value="">غير متاحة دون اتصال</option>';status.textContent='تعذر تحميل فهرس القراء. تحقق من الاتصال ثم أعد فتح الصفحة؛ النصوص لا تحتاج تحميلًا صوتيًا.';});
+ // تنزيل الرواية المختارة للاستماع دون إنترنت (مساحة التطبيق الخاصة فقط)
+ const dlWrap=document.createElement('div');dlWrap.className='mt-3';
+ dlWrap.innerHTML='<div class="flex gap-2"><button id="q10Download" type="button" class="flex-1 rounded-xl bg-[#8a6d1f] text-white font-extrabold p-3">⬇ تنزيل هذه الرواية دون إنترنت</button><button id="q10DlDelete" type="button" class="hidden rounded-xl border border-red-300/50 text-red-200 px-4 py-3 font-bold">حذف</button></div><p id="q10DlStatus" class="text-sm mt-2" aria-live="polite"></p>';
+ status.parentElement.appendChild(dlWrap);
+ const dlBtn=dlWrap.querySelector('#q10Download'),dlDel=dlWrap.querySelector('#q10DlDelete'),dlStatus=dlWrap.querySelector('#q10DlStatus');
+ let dlTimer=null;
+ function q10DlBase(){const r=records.find(x=>String(x.id)===String(reciter.value));const m=selectedMoshaf||availableReads(r||{})[Number(riwaya.value)];if(!r||!m||!m.server)return null;const base=String(m.server).endsWith('/')?String(m.server):String(m.server)+'/';return{base:base,name:(r.name||'القارئ')+' — '+(m.name||'الرواية'),surahList:m.surah_list||''};}
+ function q10DlRender(){
+  if(!window.islamIsNative||!window.AndroidNative){dlStatus.textContent='تنزيل الروايات متاح داخل تطبيق الهاتف فقط.';dlBtn.classList.add('hidden');return;}
+  const cur=q10DlBase();
+  if(!cur){dlStatus.textContent='اختر الشيخ والرواية أولًا لتنزيلها.';dlBtn.classList.add('hidden');dlDel.classList.add('hidden');if(dlTimer){clearInterval(dlTimer);dlTimer=null;}return;}
+  dlBtn.classList.remove('hidden');
+  let s={};try{s=JSON.parse(AndroidNative.getReciterDownloadState(window.__reciterKeyForBase(cur.base))||'{}');}catch(e){}
+  const state=s.state||'none';
+  dlDel.classList.toggle('hidden',!(state==='done'||state==='partial'));
+  if(state==='done'){dlBtn.textContent='محمّلة ✓ — تعمل دون إنترنت';dlBtn.disabled=true;dlStatus.textContent='هذه الرواية محفوظة داخل التطبيق وتعمل دون إنترنت.';try{if(window.__refreshLocalReciters)window.__refreshLocalReciters();}catch(e){}if(dlTimer){clearInterval(dlTimer);dlTimer=null;}}
+  else if(state==='downloading'){dlBtn.textContent='جارٍ التنزيل… '+(s.percent||0)+'٪ (سورة '+(s.current||'—')+')';dlBtn.disabled=false;dlStatus.textContent='يُنزَّل الآن في الخلفية داخل التطبيق؛ يمكنك إيقافه بالضغط على الزر.';if(!dlTimer)dlTimer=setInterval(q10DlRender,1500);}
+  else if(state==='partial'){dlBtn.textContent='↻ استكمال تنزيل الرواية ('+(s.files||0)+'/'+(s.total||114)+')';dlBtn.disabled=false;dlStatus.textContent='تنزيل غير مكتمل — يُستكمل من حيث توقف.';if(dlTimer){clearInterval(dlTimer);dlTimer=null;}}
+  else{dlBtn.textContent='⬇ تنزيل هذه الرواية دون إنترنت';dlBtn.disabled=false;dlStatus.textContent='';if(dlTimer){clearInterval(dlTimer);dlTimer=null;}}
+ }
+ dlBtn.addEventListener('click',()=>{const cur=q10DlBase();if(!cur)return;let s={};try{s=JSON.parse(AndroidNative.getReciterDownloadState(window.__reciterKeyForBase(cur.base))||'{}');}catch(e){}
+  if(s.state==='downloading'){try{AndroidNative.cancelReciterDownload(window.__reciterKeyForBase(cur.base));}catch(e){}setTimeout(q10DlRender,600);return;}
+  try{AndroidNative.startReciterDownload(window.__reciterKeyForBase(cur.base),cur.base,cur.name,cur.surahList||'');}catch(e){}q10DlRender();});
+ dlDel.addEventListener('click',()=>{const cur=q10DlBase();if(!cur)return;try{AndroidNative.deleteReciterDownload(window.__reciterKeyForBase(cur.base));}catch(e){}setTimeout(()=>{try{if(window.__refreshLocalReciters)window.__refreshLocalReciters();}catch(e){}q10DlRender();},600);});
+ reciter.addEventListener('change',()=>setTimeout(q10DlRender,300));riwaya.addEventListener('change',()=>setTimeout(q10DlRender,300));surah.addEventListener('change',()=>setTimeout(q10DlRender,300));
+ setTimeout(q10DlRender,1200);
  let loadedChoice='';let repeatQ10=false;
  function choiceKey(){return [reciter.value,riwaya.value,surah.value].join('|');}
  function resetForNewChoice(){audio.pause();audio.removeAttribute('src');audio.load();loadedChoice='';btn.textContent='▶ تشغيل الاختيار';const pp=document.getElementById('q10PlayerPlay');if(pp)pp.textContent='▶';const st=document.getElementById('q10NowPlaying');if(st)st.textContent='تم تغيير الاختيار؛ اضغط زر التشغيل بالأسفل';syncQ10Player();}
@@ -5088,7 +5144,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
   const times=$('tab-times');
   if(times&&!$('prayerReminderControls')){
    const box=document.createElement('div');box.id='prayerReminderControls';box.className='bg-islamic-800 border border-islamic-700 rounded-xl p-4 mt-4';
-   box.innerHTML='<h3 class="text-islamic-gold font-black text-lg mb-3">تنبيهات الصلاة على الهاتف</h3><label class="block mb-2" for="prayerReminderMinutes">التنبيه قبل الصلاة</label><select id="prayerReminderMinutes" class="w-full rounded-lg bg-islamic-900 border border-islamic-700 p-3 text-white"><option value="10">قبل الصلاة بـ 10 دقائق</option><option value="15">قبل الصلاة بربع ساعة</option></select><button id="enablePrayerAlerts" type="button" class="bg-islamic-600 rounded-xl px-4 py-3 font-bold mt-3 w-full">تفعيل تنبيهات الصلاة والأذان</button><p id="prayerAlertStatus" class="text-sm text-islamic-gold mt-3" aria-live="polite">اسمح بالإشعارات لتجربة التنبيه. لكي يعمل الأذان الصوتي، اترك التطبيق مفتوحًا وفعّل الأذان لكل صلاة من إعدادات الأذان.</p>';
+   box.innerHTML='<h3 class="text-islamic-gold font-black text-lg mb-3">تنبيهات الصلاة على الهاتف</h3><label class="block mb-2" for="prayerReminderMinutes">التنبيه قبل الصلاة</label><select id="prayerReminderMinutes" class="w-full rounded-lg bg-islamic-900 border border-islamic-700 p-3 text-white"><option value="10">قبل الصلاة بـ 10 دقائق</option><option value="15">قبل الصلاة بربع ساعة</option></select><button id="enablePrayerAlerts" type="button" class="bg-islamic-600 rounded-xl px-4 py-3 font-bold mt-3 w-full">تفعيل تنبيهات الصلاة والأذان</button><p id="prayerAlertStatus" class="text-sm text-islamic-gold mt-3" aria-live="polite">اسمح بالإشعارات لتجربة التنبيه. صوت الأذان يعمل حتى لو التطبيق مغلق: اختر أذان كل صلاة من إعدادات الأذان وفعّله.</p>';
    const status=$('prayerStatus'); if(status&&status.parentElement)status.parentElement.appendChild(box);else times.appendChild(box);
   }
   const az=$('tab-myazkar');
@@ -5103,6 +5159,8 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
  function todayKey(){const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();}
  async function playAdhan(id){
   if(localStorage.getItem('adhan-enabled-'+id)==='false')return;
+  // إن كان الأذان يُشغَّل أصلًا الآن (بدأه منبّه النظام والتطبيق كان مغلقًا) لا نكرّره من الصفحة
+  try{if(window.AndroidNative&&AndroidNative.isAdhanPlaying&&AndroidNative.isAdhanPlaying())return;}catch(e){}
   try{
    const rec=await adhanDBAction('get',id);
    if(rec&&rec.blob){if(window.__islamScheduledAdhan){window.__islamScheduledAdhan.pause();window.__islamScheduledAdhan=null;}const url=URL.createObjectURL(rec.blob);const a=new Audio(url);window.__islamScheduledAdhan=a;a.onended=()=>{URL.revokeObjectURL(url);if(window.__islamScheduledAdhan===a)window.__islamScheduledAdhan=null;};await a.play();return;}
@@ -5132,12 +5190,12 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
    if(target!==null&&current===target&&localStorage.getItem(key)!=='1'){notify('أذكاري','حان وقت وردك اليومي من الأذكار.');localStorage.setItem(key,'1');}
   }
  }
- document.addEventListener('change',e=>{if(e.target?.id==='prayerReminderMinutes')localStorage.setItem('prayer-reminder-minutes',e.target.value);});
+ document.addEventListener('change',e=>{if(e.target?.id==='prayerReminderMinutes'){localStorage.setItem('prayer-reminder-minutes',e.target.value);try{if(window.islamSchedulePreAlerts)islamSchedulePreAlerts();}catch(err){}}});
  document.addEventListener('click',async e=>{
   if(e.target?.id==='enablePrayerAlerts'){
    const status=$('prayerAlertStatus');
    if(!('Notification'in window)){if(status)status.textContent='هذا المتصفح لا يدعم إشعارات الهاتف.';return;}
-   try{const p=await Notification.requestPermission();if(p==='granted'){localStorage.setItem('prayer-alerts-enabled','true');localStorage.setItem('prayer-reminder-minutes',$('prayerReminderMinutes')?.value||'10');notify('تنبيهات الصلاة مفعّلة','تظهر التنبيهات حتى لو التطبيق مقفول.');if(window.islamIsNative&&window.__islamPrayerRaw){const off=Number((document.querySelector('select[id$="nderMinutes"]')||{}).value||'10');Object.entries(window.__islamPrayerRaw).forEach(([k,v],i)=>{const hm=String(v).slice(0,5).split(':').map(Number);let t=hm[0]*60+hm[1]-off;if(t<0)t+=1440;islamSchedulePrayer(200+i,String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0'),k);});}try{if(window.islamEnsureReliableAlarms)islamEnsureReliableAlarms();}catch(e){}if(status)status.textContent='تم التفعيل. اختر 10 أو 15 دقيقة، وفعّل كل أذان من إعدادات الأذان. التنبيهات تصلك في موعدها حتى لو كان التطبيق مغلقًا؛ أما صوت الأذان نفسه فيعمل والتطبيق مفتوح.';}else if(status)status.textContent='لم يتم السماح بالإشعارات. فعّل الإذن من إعدادات المتصفح.';}catch(err){if(status)status.textContent='تعذر طلب الإذن؛ افتح التطبيق من HTTPS.';}
+   try{const p=await Notification.requestPermission();if(p==='granted'){localStorage.setItem('prayer-alerts-enabled','true');localStorage.setItem('prayer-reminder-minutes',$('prayerReminderMinutes')?.value||'10');notify('تنبيهات الصلاة مفعّلة','تظهر التنبيهات حتى لو التطبيق مقفول.');if(window.islamIsNative&&window.__islamPrayerRaw){const off=Number((document.querySelector('select[id$="nderMinutes"]')||{}).value||'10');Object.entries(window.__islamPrayerRaw).forEach(([k,v],i)=>{const hm=String(v).slice(0,5).split(':').map(Number);let t=hm[0]*60+hm[1]-off;if(t<0)t+=1440;islamSchedulePrayer(200+i,String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0'),k);});}try{if(window.islamEnsureReliableAlarms)islamEnsureReliableAlarms();}catch(e){}if(status)status.textContent='تم التفعيل. اختر 10 أو 15 دقيقة، وفعّل كل أذان من إعدادات الأذان. التنبيهات وصوت الأذان يصلانك في موعدهما حتى لو كان التطبيق مغلقًا.';}else if(status)status.textContent='لم يتم السماح بالإشعارات. فعّل الإذن من إعدادات المتصفح.';}catch(err){if(status)status.textContent='تعذر طلب الإذن؛ افتح التطبيق من HTTPS.';}
   }
  });
  document.addEventListener('DOMContentLoaded',()=>{addReminderControls();if($('prayerReminderMinutes'))$('prayerReminderMinutes').value=localStorage.getItem('prayer-reminder-minutes')||'10';setInterval(tick,20000);tick();});
@@ -7726,6 +7784,64 @@ window.addEventListener('popstate',()=>{if(document.body.classList.contains('qir
 const headingObserver=new MutationObserver(()=>addPageHeadings());
 if(document.getElementById('mainAppContent'))headingObserver.observe(document.getElementById('mainAppContent'),{childList:true,subtree:true});
 setTimeout(boot,250);setTimeout(boot,900);
+})();
+</script>
+<script id="reciter-download-panel">
+(function(){
+ const $=id=>document.getElementById(id);
+ const panel=$('reciterDownloadPanel'); if(!panel)return;
+ const N=window.AndroidNative;
+ const FIXED={alafasy:'https://server8.mp3quran.net/afs/',yasser:'https://cdn.mp3quran.net/audio/yasser-dosari/r1/',minshawi:'https://server10.mp3quran.net/minsh/',abdulbasit:'https://server7.mp3quran.net/basit/',maher:'https://server12.mp3quran.net/maher/',muaiqly:'https://server12.mp3quran.net/maher/',sudais:'https://server11.mp3quran.net/sds/',shuraim:'https://server7.mp3quran.net/shur/',ajamy:'https://server10.mp3quran.net/ajm/',qatami:'https://server6.mp3quran.net/qtm/'};
+ const slash=u=>{u=String(u||'');return u.endsWith('/')?u:u+'/';};
+ function resolveReciter(){
+  const sel=$('reciterSelect'); if(!sel)return null;
+  const val=sel.value||''; const name=sel.selectedOptions?.[0]?.textContent?.trim()||'القارئ المختار';
+  if(val==='husary')return{bundled:true,name};
+  if(val.startsWith('api:')){
+   const recs=(typeof mp3Reciters!=='undefined'?mp3Reciters:[])||[];
+   const r=recs.find(x=>String(x.id)===val.slice(4));
+   if(r){
+    const ms=(r.moshaf||[]).filter(m=>m&&m.server);
+    const full=ms.find(m=>!m.surah_list||String(m.surah_list).split(',').filter(Boolean).length>=114);
+    const m=full||ms[0];
+    if(m)return{base:slash(m.server),name:r.name||name,surahList:m.surah_list||''};
+   }
+   return null;
+  }
+  if(FIXED[val])return{base:FIXED[val],name};
+  return null;
+ }
+ let current=null, timer=null;
+ function fmtMB(b){return b>0?(b/1048576).toFixed(1)+' ميجا':'';}
+ function startPoll(){if(timer)return;timer=setInterval(render,1500);}
+ function stopPoll(){if(timer){clearInterval(timer);timer=null;}}
+ function render(){
+  const nameEl=$('rdlName'),st=$('rdlStatus'),start=$('rdlStart'),cancel=$('rdlCancel'),del=$('rdlDelete'),barW=$('rdlBarWrap'),bar=$('rdlBar');
+  if(!window.islamIsNative||!N){nameEl.textContent='';st.textContent='تنزيل القراء متاح داخل تطبيق الهاتف فقط.';start.classList.add('hidden');return;}
+  current=resolveReciter();
+  if(!current){nameEl.textContent='القارئ المختار حاليًا: —';st.textContent='اختر قارئًا أولًا.';start.classList.add('hidden');cancel.classList.add('hidden');del.classList.add('hidden');barW.classList.add('hidden');stopPoll();return;}
+  nameEl.textContent='القارئ المختار حاليًا: '+current.name;
+  if(current.bundled){st.textContent='محمّل ✓ — الشيخ الحصري محفوظ داخل التطبيق ويعمل دون إنترنت دائمًا.';start.classList.add('hidden');cancel.classList.add('hidden');del.classList.add('hidden');barW.classList.add('hidden');stopPoll();return;}
+  const key=window.__reciterKeyForBase(current.base);
+  let s={}; try{s=JSON.parse(N.getReciterDownloadState(key)||'{}');}catch(e){}
+  const state=s.state||'none';
+  barW.classList.toggle('hidden',state!=='downloading');
+  if(state==='downloading')bar.style.width=(s.percent||0)+'%';
+  cancel.classList.toggle('hidden',state!=='downloading');
+  del.classList.toggle('hidden',!(state==='done'||state==='partial'));
+  start.classList.toggle('hidden',state==='downloading'||state==='done');
+  if(state==='done'){st.textContent='محمّل ✓ — يعمل الآن دون إنترنت ('+fmtMB(s.bytes||0)+').';try{if(window.__refreshLocalReciters)window.__refreshLocalReciters();}catch(e){}stopPoll();}
+  else if(state==='downloading'){st.textContent='جارٍ التنزيل… سورة '+(s.current||'—')+' من '+(s.total||114)+' • '+(s.percent||0)+'٪'+(s.bytes?' • '+fmtMB(s.bytes):'');startPoll();}
+  else if(state==='partial'){st.textContent='تنزيل غير مكتمل: '+(s.files||0)+' من '+(s.total||114)+' سورة'+(s.bytes?' ('+fmtMB(s.bytes)+')':'')+'. اضغط استكمال التنزيل.';start.textContent='↻ استكمال التنزيل';stopPoll();}
+  else{st.textContent='غير محمّل — التلاوة تحتاج إنترنت حاليًا.';start.textContent='⬇ تنزيل كل السور';stopPoll();}
+  if(s.error&&state!=='downloading')st.textContent+=' (آخر محاولة: '+s.error+')';
+ }
+ $('rdlStart').addEventListener('click',()=>{if(!current||current.bundled)return;try{N.startReciterDownload(window.__reciterKeyForBase(current.base),current.base,current.name,current.surahList||'');}catch(e){}render();startPoll();});
+ $('rdlCancel').addEventListener('click',()=>{if(!current||current.bundled)return;try{N.cancelReciterDownload(window.__reciterKeyForBase(current.base));}catch(e){}setTimeout(render,600);});
+ $('rdlDelete').addEventListener('click',()=>{if(!current||current.bundled)return;try{N.deleteReciterDownload(window.__reciterKeyForBase(current.base));}catch(e){}setTimeout(()=>{try{if(window.__refreshLocalReciters)window.__refreshLocalReciters();}catch(e){}render();},600);});
+ document.addEventListener('change',e=>{if(e.target&&e.target.id==='reciterSelect')setTimeout(render,200);});
+ document.addEventListener('click',e=>{if(e.target&&e.target.closest&&e.target.closest('#quranReciterCards'))setTimeout(render,400);});
+ render();
 })();
 </script>
 </body></html>
