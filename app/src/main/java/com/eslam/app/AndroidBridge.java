@@ -246,6 +246,16 @@ public class AndroidBridge implements SensorEventListener {
     // يجدول تنبيه يومي للصلاة في الساعة والدقيقة المطلوبين
     @JavascriptInterface
     public void schedulePrayer(int id, int hour, int minute, String title, String body) {
+        // حفظ الجدول محليًا حتى يعيده BootReceiver بعد إعادة تشغيل الهاتف
+        activity.getSharedPreferences(ALARM_PREFS, Context.MODE_PRIVATE).edit()
+                .putString("alarm_" + id, hour + "|" + minute + "|" + title + "|" + body)
+                .apply();
+        scheduleDaily(activity, id, hour, minute, title, body);
+    }
+
+    // الجدولة الفعلية: منبّه دقيق يوقظ الجهاز، وعند غياب إذن المنبّهات الدقيقة
+    // (أندرويد 12+) نتراجع لنافذة زمنية بدل أن ينهار التطبيق أو يضيع التنبيه.
+    static void scheduleDaily(Context ctx, int id, int hour, int minute, String title, String body) {
         Calendar c = Calendar.getInstance();
         c.set(Calendar.HOUR_OF_DAY, hour);
         c.set(Calendar.MINUTE, minute);
@@ -253,28 +263,83 @@ public class AndroidBridge implements SensorEventListener {
         c.set(Calendar.MILLISECOND, 0);
         if (c.getTimeInMillis() <= System.currentTimeMillis()) c.add(Calendar.DAY_OF_MONTH, 1);
 
-        Intent i = new Intent(activity, PrayerReceiver.class)
+        Intent i = new Intent(ctx, PrayerReceiver.class)
                 .putExtra("id", id).putExtra("title", title).putExtra("body", body)
                 .putExtra("hour", hour).putExtra("minute", minute);
-        PendingIntent pi = PendingIntent.getBroadcast(activity, id, i,
+        PendingIntent pi = PendingIntent.getBroadcast(ctx, id, i,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        AlarmManager am = (AlarmManager) activity.getSystemService(Context.ALARM_SERVICE);
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         long t = c.getTimeInMillis();
-        if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
-            am.setWindow(AlarmManager.RTC_WAKEUP, t, 5 * 60 * 1000L, pi);
-        } else {
-            am.setExact(AlarmManager.RTC_WAKEUP, t, pi);
+        try {
+            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
+                am.setWindow(AlarmManager.RTC_WAKEUP, t, 10 * 60 * 1000L, pi);
+            } else if (Build.VERSION.SDK_INT >= 23) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pi);
+            } else {
+                am.setExact(AlarmManager.RTC_WAKEUP, t, pi);
+            }
+        } catch (SecurityException e) {
+            try { am.setWindow(AlarmManager.RTC_WAKEUP, t, 10 * 60 * 1000L, pi); } catch (Exception ignored) { }
         }
+    }
+
+    static final String ALARM_PREFS = "eslam_alarms";
+
+    // ---------- إذن المنبّهات الدقيقة واستثناء البطارية (أندرويد 12+) ----------
+
+    @JavascriptInterface
+    public boolean canScheduleExactAlarms() {
+        if (Build.VERSION.SDK_INT < 31) return true;
+        AlarmManager am = (AlarmManager) activity.getSystemService(Context.ALARM_SERVICE);
+        return am != null && am.canScheduleExactAlarms();
+    }
+
+    @JavascriptInterface
+    public void openExactAlarmSettings() {
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+            i.setData(android.net.Uri.parse("package:" + activity.getPackageName()));
+            activity.startActivity(i);
+        } catch (Exception e) {
+            try {
+                Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                i.setData(android.net.Uri.parse("package:" + activity.getPackageName()));
+                activity.startActivity(i);
+            } catch (Exception ignored) { }
+        }
+    }
+
+    @JavascriptInterface
+    public boolean isBatteryOptimizationExempt() {
+        if (Build.VERSION.SDK_INT < 23) return true;
+        android.os.PowerManager pm = (android.os.PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+        return pm != null && pm.isIgnoringBatteryOptimizations(activity.getPackageName());
+    }
+
+    @JavascriptInterface
+    public void requestBatteryOptimizationExemption() {
+        if (Build.VERSION.SDK_INT < 23) return;
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            i.setData(android.net.Uri.parse("package:" + activity.getPackageName()));
+            activity.startActivity(i);
+        } catch (Exception ignored) { }
     }
 
     public static void showNotification(Context ctx, int id, String title, String body) {
         createChannel(ctx);
+        // الضغط على الإشعار يفتح التطبيق
+        Intent open = new Intent(ctx, MainActivity.class)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent tap = PendingIntent.getActivity(ctx, id, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
                 .setAutoCancel(true)
+                .setContentIntent(tap)
                 .setPriority(NotificationCompat.PRIORITY_HIGH);
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         nm.notify(id, b.build());

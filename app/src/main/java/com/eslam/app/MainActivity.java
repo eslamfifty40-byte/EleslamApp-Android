@@ -40,6 +40,10 @@ public class MainActivity extends Activity {
     private WebView webView;
     private AndroidBridge bridge;
     private AppUpdater updater;
+    private FrameLayout rootLayout;
+    private android.view.View customView;
+    private android.webkit.WebChromeClient.CustomViewCallback customViewCallback;
+    private android.webkit.WebChromeClient chromeClient;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -49,13 +53,13 @@ public class MainActivity extends Activity {
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(APP_BG));
 
         // فتح مباشر على واجهة التطبيق: لا صورة بداية ولا مؤشر انتظار فوق الصفحة.
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(APP_BG);
+        rootLayout = new FrameLayout(this);
+        rootLayout.setBackgroundColor(APP_BG);
         webView = new WebView(this);
         webView.setBackgroundColor(APP_BG);
-        root.addView(webView, new FrameLayout.LayoutParams(
+        rootLayout.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setContentView(root);
+        setContentView(rootLayout);
 
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
@@ -95,7 +99,46 @@ public class MainActivity extends Activity {
         bridge = new AndroidBridge(this, webView);
         webView.addJavascriptInterface(bridge, "AndroidNative");
 
-        webView.setWebChromeClient(new android.webkit.WebChromeClient() {
+        chromeClient = new android.webkit.WebChromeClient() {
+            // ملء الشاشة لعناصر HTML5 (فيديو القصص): بدون هاتين الدالتين زر التكبير لا يعمل إطلاقًا.
+            @Override
+            public void onShowCustomView(android.view.View view, CustomViewCallback callback) {
+                if (customView != null) {
+                    callback.onCustomViewHidden();
+                    return;
+                }
+                customView = view;
+                customViewCallback = callback;
+                webView.setVisibility(android.view.View.GONE);
+                rootLayout.addView(customView, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                // وضع غامر: إخفاء شريطي الحالة والتنقل، والسماح بالتدوير للمشاهدة الأفقية
+                getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                getWindow().getDecorView().setSystemUiVisibility(
+                        android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                                | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                if (customView == null) return;
+                rootLayout.removeView(customView);
+                customView = null;
+                if (customViewCallback != null) {
+                    customViewCallback.onCustomViewHidden();
+                    customViewCallback = null;
+                }
+                webView.setVisibility(android.view.View.VISIBLE);
+                getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_VISIBLE);
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            }
+
             @Override
             public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<android.net.Uri[]> callback,
                                              android.webkit.WebChromeClient.FileChooserParams params) {
@@ -109,7 +152,8 @@ public class MainActivity extends Activity {
                 }
                 return true;
             }
-        });
+        };
+        webView.setWebChromeClient(chromeClient);
 
         webView.loadUrl(START_URL);
 
@@ -271,9 +315,14 @@ public class MainActivity extends Activity {
         }
     }
 
-    // زر الرجوع: الصفحة تقفل اللي فوق الأول، لو مش هتعمل حاجة الأندرويد يرجع في التاريخ، وفي الآخر يخرج
+    // زر الرجوع: الخروج من ملء شاشة الفيديو أولًا، ثم الصفحة تقفل اللي فوق،
+    // لو مش هتعمل حاجة الأندرويد يرجع في التاريخ، وفي الآخر يخرج
     @Override
     public void onBackPressed() {
+        if (customView != null) {
+            if (chromeClient != null) chromeClient.onHideCustomView();
+            return;
+        }
         webView.evaluateJavascript(
                 "(function(){try{return window.islamHandleBack ? window.islamHandleBack() : false;}catch(e){return false;}})()",
                 value -> {

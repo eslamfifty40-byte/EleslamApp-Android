@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- لتثبيت تحديثات التطبيق التي تُنزَّل من داخل التطبيق نفسه -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -35,6 +36,14 @@
         </activity>
 
         <receiver android:name=".PrayerReceiver" android:exported="false" />
+
+        <!-- إعادة جدولة تنبيهات الصلاة والورد بعد إعادة تشغيل الهاتف أو تحديث التطبيق -->
+        <receiver android:name=".BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- مشاركة ملف تحديث الـ APK المُنزَّل داخل التطبيق مع مُثبّت أندرويد -->
         <provider

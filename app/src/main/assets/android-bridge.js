@@ -41,7 +41,28 @@
   window.islamSchedulePrayer = function (id, hhmm, name) {
     const p = String(hhmm).split(':').map(Number);
     if (p.length < 2 || isNaN(p[0]) || isNaN(p[1])) return;
-    N.schedulePrayer(id, p[0], p[1], 'موعد الصلاة', 'حان الآن موعد الصلاة');
+    if (id >= 200) { N.schedulePrayer(id, p[0], p[1], 'تنبيه قبل الصلاة', 'اقترب موعد الصلاة، استعد للوضوء والصلاة.'); return; }
+    N.schedulePrayer(id, p[0], p[1], 'موعد الصلاة', 'حان الآن موعد صلاة ' + (name || '') + '.');
+  };
+  // تذكير الورد اليومي (أذكاري) كمنبّه محلي يعمل حتى لو التطبيق مغلق
+  window.islamScheduleWird = function (hhmm) {
+    const p = String(hhmm || '09:00').split(':').map(Number);
+    if (p.length < 2 || isNaN(p[0]) || isNaN(p[1])) return;
+    N.schedulePrayer(300, p[0], p[1], 'أذكاري', 'حان وقت وردك اليومي من الأذكار.');
+  };
+  // عند تفعيل التنبيهات: طلب إذن المنبّهات الدقيقة واستثناء البطارية مرة واحدة فقط
+  window.islamEnsureReliableAlarms = function () {
+    try {
+      if (!localStorage.getItem('exact-alarm-asked') && typeof N.canScheduleExactAlarms === 'function' && !N.canScheduleExactAlarms()) {
+        localStorage.setItem('exact-alarm-asked', '1');
+        N.openExactAlarmSettings();
+        return;
+      }
+      if (!localStorage.getItem('battery-exempt-asked') && typeof N.isBatteryOptimizationExempt === 'function' && !N.isBatteryOptimizationExempt()) {
+        localStorage.setItem('battery-exempt-asked', '1');
+        N.requestBatteryOptimizationExemption();
+      }
+    } catch (e) {}
   };
 
   if (window.speechSynthesis) {
