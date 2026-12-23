@@ -1667,9 +1667,10 @@ function reciterGroup(name){
 }
 async function loadMp3QuranReciters(){
   try{
-    const r=await fetch('https://mp3quran.net/api/v3/reciters?language=ar');
-    if(!r.ok) throw Error('API unavailable');
-    const j=await r.json();
+    let j=null;
+    try{const r=await fetch('https://mp3quran.net/api/v3/reciters?language=ar');if(r.ok)j=await r.json();}catch(e){}
+    if(!j||!Array.isArray(j.reciters)||!j.reciters.length){const r2=await fetch('reciters.json');j=await r2.json();}
+    try{localStorage.setItem('recitersCache',JSON.stringify(j));}catch(e){}
     mp3Reciters=(j.reciters||[]).filter(x=>x&&x.name&&Array.isArray(x.moshaf)&&x.moshaf.some(m=>m&&typeof m.server==='string'&&m.server.trim()&&m.surah_list)&&!/إبراهيم.*الدوسري|ابراهيم.*الدوسري|ibrahim.*aldosari/i.test(x.name));
     const seen=new Set();
     const unique=mp3Reciters.filter(r=>{

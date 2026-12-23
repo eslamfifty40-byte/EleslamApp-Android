@@ -36,6 +36,17 @@ jobs:
           echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
           echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
 
+      - name: Bundle reciters list for offline
+        run: |
+          curl -sf --max-time 60 "https://mp3quran.net/api/v3/reciters?language=ar" -o /tmp/reciters.json
+          python3 - <<'PYEOF'
+          import json
+          d=json.load(open('/tmp/reciters.json'))
+          out={'reciters':[{'id':r['id'],'name':r['name'],'moshaf':[{'id':m['id'],'name':m['name'],'server':m['server'],'surah_list':m['surah_list']} for m in r.get('moshaf',[])]} for r in d['reciters']]}
+          json.dump(out,open('app/src/main/assets/reciters.json','w'),ensure_ascii=False)
+          print('reciters bundled:',len(out['reciters']))
+          PYEOF
+
       - name: Build release APK
         run: |
           chmod +x gradlew
