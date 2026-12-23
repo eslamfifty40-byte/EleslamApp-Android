@@ -95,12 +95,12 @@ public class AppUpdater {
                 .setTitle("يوجد تحديث جديد")
                 .setMessage("يتوفر إصدار جديد من تطبيق الإسلام (" + newVersion + ").\n"
                         + "اضغط «تحديث الآن» وسيتم تنزيل التحديث داخل التطبيق ثم تثبيته مباشرة.")
-                .setPositiveButton("تحديث الآن", (d, w) -> downloadApk(apkUrl))
+                .setPositiveButton("تحديث الآن", (d, w) -> downloadApk(newVersion, apkUrl))
                 .setNegativeButton("لاحقًا", null)
                 .show();
     }
 
-    private void downloadApk(String apkUrl) {
+    private void downloadApk(String newVersion, String apkUrl) {
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (20 * activity.getResources().getDisplayMetrics().density);
@@ -109,7 +109,7 @@ public class AppUpdater {
         bar.setMax(100);
         bar.setProgress(0);
         TextView label = new TextView(activity);
-        label.setText("0%");
+        label.setText("0%\nتقدر تقفل الشاشة أو تخرج من التطبيق، التحميل هيكمل في الخلفية، ولو قطع هيستأنف من حيث وقف.");
         label.setPadding(0, pad / 2, 0, 0);
         box.addView(bar);
         box.addView(label);
@@ -117,58 +117,39 @@ public class AppUpdater {
                 .setTitle("جارٍ تحميل التحديث...")
                 .setView(box)
                 .setCancelable(false)
+                .setNegativeButton("إخفاء (التحميل يكمل)", null)
                 .create();
         dlg.show();
 
-        new Thread(() -> {
-            try {
-                File dir = new File(activity.getCacheDir(), "update");
-                if (!dir.exists()) dir.mkdirs();
-                File out = new File(dir, "Eleslam-update.apk");
-                HttpURLConnection c = (HttpURLConnection) new URL(apkUrl).openConnection();
-                c.setConnectTimeout(15000);
-                c.setReadTimeout(30000);
-                c.setRequestProperty("User-Agent", "EleslamApp-Updater");
-                int code = c.getResponseCode();
-                if (code != HttpURLConnection.HTTP_OK) throw new Exception("HTTP " + code);
-                long total = c.getContentLengthLong();
-                long done = 0;
-                try (InputStream in = c.getInputStream();
-                     OutputStream os = new FileOutputStream(out)) {
-                    byte[] buf = new byte[64 * 1024];
-                    int r;
-                    while ((r = in.read(buf)) != -1) {
-                        os.write(buf, 0, r);
-                        done += r;
-                        if (total > 0) {
-                            final int pct = (int) Math.min(100, done * 100 / total);
-                            activity.runOnUiThread(() -> {
-                                bar.setProgress(pct);
-                                label.setText(pct + "%");
-                            });
-                        } else {
-                            final long kb = done / 1024;
-                            activity.runOnUiThread(() -> label.setText(kb + " KB"));
-                        }
-                    }
-                }
-                pendingApk = out;
-                settingsOpenedForPending = false;
+        UpdateDownloadService.setListener(new UpdateDownloadService.Listener() {
+            @Override public void onProgress(int pct, long done, long total) {
                 activity.runOnUiThread(() -> {
-                    bar.setProgress(100);
-                    label.setText("100%");
-                    dlg.dismiss();
-                    installPending();
-                });
-            } catch (Exception e) {
-                activity.runOnUiThread(() -> {
-                    dlg.dismiss();
-                    Toast.makeText(activity,
-                            "تعذر تحميل التحديث الآن؛ تحقق من الإنترنت وحاول لاحقًا.",
-                            Toast.LENGTH_LONG).show();
+                    if (!dlg.isShowing()) return;
+                    bar.setProgress(pct);
+                    String size = total > 0
+                            ? " (" + (done / 1048576) + " من " + (total / 1048576) + " ميجا)" : "";
+                    label.setText(pct + "%" + size
+                            + "\nتقدر تقفل الشاشة أو تخرج من التطبيق، التحميل هيكمل في الخلفية، ولو قطع هيستأنف من حيث وقف.");
                 });
             }
-        }, "eslam-update-download").start();
+            @Override public void onDone(File apk) {
+                UpdateDownloadService.setListener(null);
+                pendingApk = apk;
+                settingsOpenedForPending = false;
+                activity.runOnUiThread(() -> {
+                    if (dlg.isShowing()) dlg.dismiss();
+                    if (!activity.isFinishing()) installPending();
+                });
+            }
+            @Override public void onError(String message) {
+                UpdateDownloadService.setListener(null);
+                activity.runOnUiThread(() -> {
+                    if (dlg.isShowing()) dlg.dismiss();
+                    Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+        UpdateDownloadService.start(activity, apkUrl, newVersion);
     }
 
     /** يُستدعى من onResume: إن كان هناك APK مُنزَّل بانتظار إذن التثبيت، يُستكمل تثبيته. */

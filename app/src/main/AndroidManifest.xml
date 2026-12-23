@@ -14,6 +14,7 @@
     <!-- لتشغيل صوت الأذان كاملًا والتطبيق مغلق (خدمة مقدمة) مع إبقاء الجهاز مستيقظًا أثناء الأذان -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- لتثبيت تحديثات التطبيق التي تُنزَّل من داخل التطبيق نفسه -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -46,6 +47,12 @@
             android:name=".AdhanService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- تحميل تحديث التطبيق في الخلفية حتى والشاشة مقفولة، مع الاستئناف -->
+        <service
+            android:name=".UpdateDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- زر «إيقاف الأذان» في إشعار التشغيل -->
         <receiver android:name=".AdhanControlReceiver" android:exported="false" />
