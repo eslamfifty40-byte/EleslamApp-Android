@@ -1668,8 +1668,15 @@ function reciterGroup(name){
 async function loadMp3QuranReciters(){
   try{
     let j=null;
-    try{const r=await fetch('https://mp3quran.net/api/v3/reciters?language=ar');if(r.ok)j=await r.json();}catch(e){}
-    if(!j||!Array.isArray(j.reciters)||!j.reciters.length){const r2=await fetch('reciters.json');j=await r2.json();}
+    // Local bundled list FIRST: all 246 reciters show instantly, offline or online.
+    // (API-first with no timeout used to hang on weak networks and leave only the
+    // 11 hardcoded fallback names, so Egypt showed 3 and 'others' was empty.)
+    try{const r2=await fetch('reciters.json');if(r2.ok)j=await r2.json();}catch(e){}
+    if(!j||!Array.isArray(j.reciters)||!j.reciters.length){
+      try{const ctl=new AbortController();setTimeout(()=>ctl.abort(),8000);
+        const r=await fetch('https://mp3quran.net/api/v3/reciters?language=ar',{signal:ctl.signal});
+        if(r.ok)j=await r.json();}catch(e){}
+    }
     try{localStorage.setItem('recitersCache',JSON.stringify(j));}catch(e){}
     mp3Reciters=(j.reciters||[]).filter(x=>x&&x.name&&Array.isArray(x.moshaf)&&x.moshaf.some(m=>m&&typeof m.server==='string'&&m.server.trim()&&m.surah_list)&&!/إبراهيم.*الدوسري|ابراهيم.*الدوسري|ibrahim.*aldosari/i.test(x.name));
     const seen=new Set();
